@@ -10,6 +10,13 @@ let
     libmonome = prev.callPackage ./libmonome.nix { };
     serialosc = final.callPackage ./serialosc.nix { };
   };
+  moinWiki = final: prev: {
+    python2 = prev.python2.override {
+      packageOverrides = _py-final: _py-prev: {
+        moin = final.python2Packages.callPackage ./pypi/moin.nix { };
+      };
+    };
+  };
   weztermBraille = _final: prev: {
     wezterm = prev.wezterm.overrideAttrs (oldAttrs: {
       patches = (oldAttrs.patches or [ ]) ++ [
@@ -31,6 +38,7 @@ let
 in
 [
   fakeSunPkgs
+  moinWiki
   monolightPkgs
   typesHvac
   weztermBraille

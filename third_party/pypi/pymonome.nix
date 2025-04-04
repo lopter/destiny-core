@@ -11,7 +11,7 @@ let
       src,
       meta,
     }:
-    hostPlatformPkgs.python3Packages.buildPythonPackage rec {
+    hostPlatformPkgs.python3Packages.buildPythonPackage {
       inherit
         pname
         version
@@ -24,7 +24,7 @@ let
       doCheck = false;
     };
 in
-mkPymonome rec {
+mkPymonome {
   pname = "pymonome";
   version = "0.10.1";
   #     src = buildPlatformPkgs.python3Packages.fetchPypi {
