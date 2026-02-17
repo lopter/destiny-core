@@ -18,6 +18,7 @@
           ovh
           pexpect
           pillow
+          pymupdf
           pyyaml
         ];
 
