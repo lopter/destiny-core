@@ -23,6 +23,8 @@
           weasyprint
         ];
 
+        nativeBuildInputs = [ pkgs.installShellFiles ];
+
         nativeCheckInputs = [
           pkgs.python3Packages.boto3-stubs
           pkgs.python3Packages.types-pyyaml
@@ -39,6 +41,13 @@
 
           pass
         ];
+
+        postInstall = ''
+          installShellCompletion --cmd clan-destiny \
+            --bash <(_CLAN_DESTINY_COMPLETE=bash_source $out/bin/clan-destiny) \
+            --zsh <(_CLAN_DESTINY_COMPLETE=zsh_source $out/bin/clan-destiny) \
+            --fish <(_CLAN_DESTINY_COMPLETE=fish_source $out/bin/clan-destiny)
+        '';
       };
     in
     {
