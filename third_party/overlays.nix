@@ -1,4 +1,14 @@
 let
+  aarch64CrossBuiltCompat = _final: prev: {
+    # iPython's test suite takes too long under qemu-aarch64:
+    pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+      (_python-final: python-prev: {
+        ipython = python-prev.ipython.overridePythonAttrs {
+          doCheck = false;
+        };
+      })
+    ];
+  };
   fakeSunPkgs = _final: prev: {
     redshift = prev.callPackage ./redshift.nix { };
   };
@@ -94,6 +104,7 @@ let
     };
 in
 [
+  aarch64CrossBuiltCompat
   fakeSunPkgs
   monolightPkgs
   python314Compat
