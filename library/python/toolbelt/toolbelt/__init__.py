@@ -2,9 +2,14 @@ import click
 import logging
 
 from . import commands
+from .commands.forms import AliasedGroup
 
 
-@click.group(help="Toolbelt for clan-destiny")
+@click.group(
+    cls=AliasedGroup,
+    aliases={"f": "forms"},
+    help="Toolbelt for clan-destiny",
+)
 @click.pass_context
 def main(_: click.Context) -> None:
     logging.basicConfig(
@@ -15,7 +20,7 @@ def main(_: click.Context) -> None:
 
 
 main.add_command(commands.blogon)
+main.add_command(commands.forms)
 main.add_command(commands.pentosaurus)
 main.add_command(commands.pikvm)
-main.add_command(commands.ripple_fsa)
 main.add_command(commands.vault)

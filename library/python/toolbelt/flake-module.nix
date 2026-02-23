@@ -20,6 +20,7 @@
           pillow
           pymupdf
           pyyaml
+          weasyprint
         ];
 
         nativeCheckInputs = [

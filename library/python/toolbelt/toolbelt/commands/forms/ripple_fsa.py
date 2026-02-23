@@ -6,13 +6,12 @@ Fill and collate FSA & Commuter Claim Form PDFs in two passes:
 """
 
 import datetime
-import logging
-
 from pathlib import Path
-from typing import Optional
 
 import click
-import pymupdf  # type: ignore[import-untyped]
+import pymupdf
+
+from . import common
 
 
 # Field coordinates measured from the source PDF.
@@ -93,20 +92,6 @@ def _validate_date_range(
                 f"end date {end} must be later than "
                 f"start date {start}"
             )
-    return value
-
-
-def _validate_date(
-    _ctx: click.Context,
-    _param: click.Parameter,
-    value: str,
-) -> str:
-    try:
-        datetime.date.fromisoformat(value)
-    except ValueError:
-        raise click.BadParameter(
-            f"invalid date {value!r}, expected YYYY-MM-DD"
-        )
     return value
 
 
@@ -233,29 +218,6 @@ def _fill_fields(
             )
 
 
-def _collate_receipts(
-    doc: pymupdf.Document,
-    receipts_path: Path,
-) -> None:
-    """Append receipt PDFs listed in receipts_path to doc."""
-
-    with receipts_path.open() as fp:
-        for lineno, line in enumerate(fp, start=1):
-            path_str = line.strip()
-            if not path_str:
-                continue
-            receipt_path = Path(path_str)
-            if not receipt_path.is_file():
-                raise click.ClickException(
-                    f"{receipts_path}:{lineno}: "
-                    f"receipt not found: {receipt_path}"
-                )
-            logging.info(f"Collating {receipt_path}")
-            receipt_doc = pymupdf.open(receipt_path)
-            doc.insert_pdf(receipt_doc)
-            receipt_doc.close()
-
-
 # -- Click commands ----------------------------------------------------------
 
 @click.group(
@@ -356,14 +318,14 @@ def bundle(
     employee_name: str,
     employer_name: str,
     person: str,
-    relationship: Optional[str],
+    relationship: str | None,
     provider: str,
     date_range: str,
     description: str,
     expense_type: str,
-    expensed_amount: Optional[int],
+    expensed_amount: int | None,
     requested_amount: int,
-    remarks: Optional[str],
+    remarks: str | None,
 ) -> None:
     values: dict[str, str] = {
         "employee_name":    employee_name,
@@ -384,7 +346,7 @@ def bundle(
 
     doc = pymupdf.open(input_path)
     _fill_fields(doc=doc, values=values)
-    _collate_receipts(doc=doc, receipts_path=receipts)
+    common.collate_receipts(doc=doc, receipts_path=receipts)
     doc.save(output_path)
     doc.close()
 
@@ -426,7 +388,7 @@ def bundle(
     default=datetime.date.today().isoformat(),
     show_default=True,
     required=True,
-    callback=_validate_date,
+    callback=common.validate_date,
 )
 def date_and_ssn(
     input_path: Path,
