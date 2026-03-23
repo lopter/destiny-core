@@ -63,8 +63,8 @@ let
             })
           ];
         });
-        html5lib = python-prev.html5lib.overridePythonAttrs (_oldattrs: {
-          patches = [
+        html5lib = python-prev.html5lib.overridePythonAttrs (oldAttrs: {
+          patches = (oldAttrs.patches or []) ++ [
             (builtins.fetchurl {
               url = "https://github.com/html5lib/html5lib-python/commit/b90dafff1bf342d34d539098013d0b9f318c7641.patch";
               name = "html5lib-python314-compat.patch";
