@@ -16,9 +16,14 @@ let
         meta
         ;
 
-      propagatedBuildInputs = [
+      pyproject = true;
+
+      build-system = [ setuptools ];
+
+      patches = [ ./ofxstatement-importlib-metadata.patch ];
+
+      dependencies = [
         appdirs
-        setuptools
       ];
 
       doCheck = false;
@@ -32,7 +37,7 @@ mkOFXStatement rec {
     owner = "lopter";
     repo = "ofxstatement";
     rev = "lopter/fix-date-user-type";
-    sha256 = "sha256-0ghrvBrRIiZUL9wnTIcDguDW93ACDguP+JkC+ixXF5w=";
+    sha256 = "sha256-oCxmWBQQzayXzgqZiQpmh9ewzE3OWue5na/yKJyPXm4=";
   };
   meta = with buildPlatformPkgs.lib; {
     homepage = "https://github.com/lopter/ofxstatement/tree/lopter/fix-date-user-type";

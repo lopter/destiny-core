@@ -58,6 +58,7 @@
         ./library/python/backups/flake-module.nix
         ./library/python/hass-pam-authenticate/flake-module.nix
         ./library/python/monfree/flake-module.nix
+        ./library/python/ofxstatement/flake-module.nix
         ./library/python/toolbelt/flake-module.nix
 
         ./library/rust/blogon/flake-module.nix
