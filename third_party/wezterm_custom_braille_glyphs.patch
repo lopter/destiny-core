@@ -1,0 +1,123 @@
+diff --git i/config/src/config.rs w/config/src/config.rs
+index 75afb97a1..120c997a9 100644
+--- i/config/src/config.rs
++++ w/config/src/config.rs
+@@ -532,6 +532,8 @@ pub struct Config {
+     #[dynamic(default = "default_true")]
+     pub custom_block_glyphs: bool,
+     #[dynamic(default = "default_true")]
++    pub custom_braille_glyphs: bool,
++    #[dynamic(default = "default_true")]
+     pub anti_alias_custom_block_glyphs: bool,
+ 
+     /// Controls the amount of padding to use around the terminal cell area
+diff --git i/wezterm-gui/src/customglyph.rs w/wezterm-gui/src/customglyph.rs
+index a57b54907..10ad87dee 100644
+--- i/wezterm-gui/src/customglyph.rs
++++ w/wezterm-gui/src/customglyph.rs
+@@ -681,7 +681,11 @@ impl BlockKey {
+     pub fn filter_out_synthetic(glyphs: &mut Vec<char>) {
+         let config = config::configuration();
+         if config.custom_block_glyphs {
+-            glyphs.retain(|&c| Self::from_char(c).is_none());
++            glyphs.retain(|&c| match Self::from_char(c) {
++                Some(BlockKey::Braille(_)) => !config.custom_braille_glyphs,
++                Some(_) => false,
++                None => true,
++            });
+         }
+     }
+ 
+diff --git i/wezterm-gui/src/termwindow/render/mod.rs w/wezterm-gui/src/termwindow/render/mod.rs
+index dccdd6328..01722433b 100644
+--- i/wezterm-gui/src/termwindow/render/mod.rs
++++ w/wezterm-gui/src/termwindow/render/mod.rs
+@@ -741,22 +741,28 @@ impl crate::TermWindow {
+         let mut iter = infos.iter().peekable();
+         while let Some(info) = iter.next() {
+             if self.config.custom_block_glyphs {
+-                if info.only_char.and_then(BlockKey::from_char).is_some() {
+-                    // Don't bother rendering the glyph from the font, as it can
+-                    // have incorrect advance metrics.
+-                    // Instead, just use our pixel-perfect cell metrics
+-                    glyphs.push(Rc::new(CachedGlyph {
+-                        brightness_adjust: 1.0,
+-                        has_color: false,
+-                        texture: None,
+-                        x_advance: PixelLength::new(metrics.cell_size.width as f64),
+-                        x_offset: PixelLength::zero(),
+-                        y_offset: PixelLength::zero(),
+-                        bearing_x: PixelLength::zero(),
+-                        bearing_y: PixelLength::zero(),
+-                        scale: 1.0,
+-                    }));
+-                    continue;
++                if let Some(block) = info.only_char.and_then(BlockKey::from_char) {
++                    let use_custom = match block {
++                        BlockKey::Braille(_) => self.config.custom_braille_glyphs,
++                        _ => true,
++                    };
++                    if use_custom {
++                        // Don't bother rendering the glyph from the font, as it can
++                        // have incorrect advance metrics.
++                        // Instead, just use our pixel-perfect cell metrics
++                        glyphs.push(Rc::new(CachedGlyph {
++                            brightness_adjust: 1.0,
++                            has_color: false,
++                            texture: None,
++                            x_advance: PixelLength::new(metrics.cell_size.width as f64),
++                            x_offset: PixelLength::zero(),
++                            y_offset: PixelLength::zero(),
++                            bearing_x: PixelLength::zero(),
++                            bearing_y: PixelLength::zero(),
++                            scale: 1.0,
++                        }));
++                        continue;
++                    }
+                 }
+             }
+ 
+diff --git i/wezterm-gui/src/termwindow/render/screen_line.rs w/wezterm-gui/src/termwindow/render/screen_line.rs
+index ccc320ea3..b79766343 100644
+--- i/wezterm-gui/src/termwindow/render/screen_line.rs
++++ w/wezterm-gui/src/termwindow/render/screen_line.rs
+@@ -1,3 +1,4 @@
++use crate::customglyph::BlockKey;
+ use crate::quad::{QuadTrait, TripleLayerQuadAllocator, TripleLayerQuadAllocatorTrait};
+ use crate::termwindow::render::{
+     resolve_fg_color_attr, same_hyperlink, update_next_frame_time, ClusterStyleCache,
+@@ -496,17 +497,23 @@ impl crate::TermWindow {
+ 
+                     if self.config.custom_block_glyphs {
+                         if let Some(block) = &info.block_key {
+-                            texture.replace(
+-                                gl_state
+-                                    .glyph_cache
+-                                    .borrow_mut()
+-                                    .cached_block(*block, &params.render_metrics)
+-                                    .context("cached_block")?,
+-                            );
+-                            // Custom glyphs don't have the same offsets as computed
+-                            // by the shaper, and are rendered relative to the cell
+-                            // top left, rather than the baseline.
+-                            top = 0.;
++                            let use_custom = match block {
++                                BlockKey::Braille(_) => self.config.custom_braille_glyphs,
++                                _ => true,
++                            };
++                            if use_custom {
++                                texture.replace(
++                                    gl_state
++                                        .glyph_cache
++                                        .borrow_mut()
++                                        .cached_block(*block, &params.render_metrics)
++                                        .context("cached_block")?,
++                                );
++                                // Custom glyphs don't have the same offsets as computed
++                                // by the shaper, and are rendered relative to the cell
++                                // top left, rather than the baseline.
++                                top = 0.;
++                            }
+                         }
+                     }
+ 

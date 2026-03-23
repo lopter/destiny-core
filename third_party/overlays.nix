@@ -83,6 +83,13 @@ let
       };
     };
   };
+  weztermBraille = _final: prev: {
+    wezterm = prev.wezterm.overrideAttrs (oldAttrs: {
+      patches = (oldAttrs.patches or [ ]) ++ [
+        ./wezterm_custom_braille_glyphs.patch
+      ];
+    });
+  };
   typesHvac = final: prev:
     let
       packageOverrides = _py-final: _py-prev: {
@@ -100,4 +107,5 @@ in
   monolightPkgs
   python314Compat
   typesHvac
+  weztermBraille
 ]
