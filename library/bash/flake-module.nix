@@ -79,6 +79,35 @@
           ];
         };
 
+      packages.claude-sandbox = pkgs.writeShellApplication {
+        name = "claude-sandbox";
+        runtimeInputs = with pkgs; [ bubblewrap ];
+        text = ''
+          exec bwrap \
+              --ro-bind /nix /nix \
+              --ro-bind /etc /etc \
+              --ro-bind /run /run \
+              --proc /proc \
+              --dev /dev \
+              --tmpfs /tmp \
+              --tmpfs "$HOME" \
+              --bind "$HOME/archives/claude" "$HOME/archives/claude" \
+              --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
+              --bind "$HOME/src" "$HOME/src" \
+              --bind "$HOME/projs" "$HOME/projs" \
+              --bind "$HOME/.claude" "$HOME/.claude" \
+              --bind "$HOME/.local" "$HOME/.local" \
+              --bind "$HOME/.cache" "$HOME/.cache" \
+              --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
+              --ro-bind "$HOME/.config" "$HOME/.config" \
+              --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig" \
+              --unshare-pid \
+              --die-with-parent \
+              --new-session \
+              -- "$@"
+        '';
+      };
+
       # Useful in the installer to mount filesystems for a specific nixos configuration:
       packages.mount-mnt =
         with pkgs;
