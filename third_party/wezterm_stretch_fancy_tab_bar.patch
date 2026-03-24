@@ -1,25 +1,27 @@
 diff --git i/config/src/config.rs w/config/src/config.rs
+index 75afb97a1..2af9d6f8c 100644
 --- i/config/src/config.rs
 +++ w/config/src/config.rs
-@@ -505,6 +505,11 @@ pub struct Config {
-     /// If true, hide the tab bar if the window only has a single tab.
+@@ -506,6 +506,11 @@ pub struct Config {
      #[dynamic(default)]
      pub hide_tab_bar_if_only_one_tab: bool,
-+
+ 
 +    /// If true, stretch tabs to fill the entire fancy tab bar width,
 +    /// giving each tab an equal share of the available space.
 +    #[dynamic(default)]
 +    pub stretch_fancy_tab_bar: bool,
-
++
      #[dynamic(default)]
      pub enable_scroll_bar: bool,
+ 
 diff --git i/wezterm-gui/src/termwindow/box_model.rs w/wezterm-gui/src/termwindow/box_model.rs
+index feba448f5..a42ef5afb 100644
 --- i/wezterm-gui/src/termwindow/box_model.rs
 +++ w/wezterm-gui/src/termwindow/box_model.rs
-@@ -34,6 +34,18 @@ impl Default for VerticalAlign {
+@@ -33,6 +33,18 @@ impl Default for VerticalAlign {
      }
  }
-
+ 
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +pub enum ContentHAlign {
 +    Left,
@@ -43,7 +45,7 @@ diff --git i/wezterm-gui/src/termwindow/box_model.rs w/wezterm-gui/src/termwindo
      pub display: DisplayType,
      pub float: Float,
      pub padding: BoxDimension,
-@@ -249,6 +262,7 @@ impl Element {
+@@ -248,6 +261,7 @@ impl Element {
              zindex: 0,
              display: DisplayType::Inline,
              float: Float::None,
@@ -51,7 +53,7 @@ diff --git i/wezterm-gui/src/termwindow/box_model.rs w/wezterm-gui/src/termwindo
              padding: BoxDimension::default(),
              margin: BoxDimension::default(),
              border: BoxDimension::default(),
-@@ -385,6 +399,11 @@ impl Element {
+@@ -387,6 +401,11 @@ impl Element {
          self.min_height = height;
          self
      }
@@ -61,18 +63,17 @@ diff --git i/wezterm-gui/src/termwindow/box_model.rs w/wezterm-gui/src/termwindo
 +        self
 +    }
  }
-
+ 
  #[derive(Debug, Clone)]
-@@ -745,6 +764,7 @@ impl crate::TermWindow {
+@@ -745,6 +764,7 @@ impl super::TermWindow {
                  // Respect min-width
                  max_x = max_x.max(min_width);
-
+ 
 +                let content_width = block_pixel_width;
                  let mut float_max_x = (max_x + float_width).min(max_width);
-
+ 
                  let pixel_height = (y_coord + block_pixel_height).max(min_height);
-@@ -757,7 +777,14 @@ impl crate::TermWindow {
-                             kid.translate(euclid::vec2(x, 0.));
+@@ -759,6 +779,13 @@ impl super::TermWindow {
                          }
                          _ => {}
                      }
@@ -87,6 +88,7 @@ diff --git i/wezterm-gui/src/termwindow/box_model.rs w/wezterm-gui/src/termwindo
                          VerticalAlign::Bottom => {
                              kid.translate(euclid::vec2(0., pixel_height - kid.bounds.height()));
 diff --git i/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs w/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs
+index ebf393686..ff920bab8 100644
 --- i/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs
 +++ w/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs
 @@ -1,6 +1,7 @@
@@ -95,14 +97,49 @@ diff --git i/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs w/wezterm-gui/sr
  use crate::termwindow::box_model::*;
 +use crate::termwindow::box_model::ContentHAlign;
  use crate::termwindow::render::corners::*;
-
+ 
  use crate::termwindow::render::window_buttons::window_button_element;
-@@ -341,6 +342,10 @@ impl crate::TermWindow {
+@@ -307,6 +308,33 @@ impl crate::TermWindow {
+             - (1.5 * metrics.cell_size.width as f32))
+             .max(0.);
+ 
++        let stretched_tab_width = if self.config.stretch_fancy_tab_bar {
++            let tab_count = items
++                .iter()
++                .filter(|item| matches!(item.item, TabBarItem::Tab { .. }))
++                .count() as f32;
++            if tab_count > 0. {
++                // Estimate the + button total width:
++                //   content (half cell height) + padding (1 cell) + margin (0.5 cell) + border (2px)
++                let new_tab_button_width = (metrics.cell_size.height as f32 / 2.)
++                    + 1.5 * metrics.cell_size.width as f32
++                    + 2.;
++                // Account for left padding on the tab container (0.5 cell)
++                let container_padding = 0.5 * metrics.cell_size.width as f32;
++                let available = self.dimensions.pixel_width as f32
++                    - new_tab_button_width
++                    - container_padding;
++                // No per-tab subtraction: the box model subtracts border+padding from
++                // max_width internally, then bounds re-adds them, so each tab's bounds
++                // width equals the raw Dimension::Pixels value we set.
++                (available / tab_count).max(0.)
++            } else {
++                0.
++            }
++        } else {
++            0.
++        };
++
+         // Reserve space for the native titlebar buttons
+         if self
+             .config
+@@ -341,6 +369,11 @@ impl crate::TermWindow {
                  TabBarItem::Tab { tab_idx, active } => {
                      let mut elem = item_to_elem(item);
                      elem.max_width = Some(Dimension::Pixels(max_tab_width));
 +                    if self.config.stretch_fancy_tab_bar {
-+                        elem.min_width = Some(Dimension::Pixels(max_tab_width));
++                        elem.max_width = Some(Dimension::Pixels(stretched_tab_width));
++                        elem.min_width = Some(Dimension::Pixels(stretched_tab_width));
 +                        elem.content_halign = ContentHAlign::Center;
 +                    }
                      elem.content = match elem.content {
