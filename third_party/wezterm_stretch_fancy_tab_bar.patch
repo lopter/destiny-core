@@ -1,0 +1,110 @@
+diff --git i/config/src/config.rs w/config/src/config.rs
+--- i/config/src/config.rs
++++ w/config/src/config.rs
+@@ -505,6 +505,11 @@ pub struct Config {
+     /// If true, hide the tab bar if the window only has a single tab.
+     #[dynamic(default)]
+     pub hide_tab_bar_if_only_one_tab: bool,
++
++    /// If true, stretch tabs to fill the entire fancy tab bar width,
++    /// giving each tab an equal share of the available space.
++    #[dynamic(default)]
++    pub stretch_fancy_tab_bar: bool,
+
+     #[dynamic(default)]
+     pub enable_scroll_bar: bool,
+diff --git i/wezterm-gui/src/termwindow/box_model.rs w/wezterm-gui/src/termwindow/box_model.rs
+--- i/wezterm-gui/src/termwindow/box_model.rs
++++ w/wezterm-gui/src/termwindow/box_model.rs
+@@ -34,6 +34,18 @@ impl Default for VerticalAlign {
+     }
+ }
+
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ContentHAlign {
++    Left,
++    Center,
++}
++
++impl Default for ContentHAlign {
++    fn default() -> ContentHAlign {
++        ContentHAlign::Left
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum DisplayType {
+     Block,
+@@ -224,6 +236,7 @@ pub struct Element {
+     pub item_type: Option<UIItemType>,
+     pub vertical_align: VerticalAlign,
+     pub zindex: i8,
++    pub content_halign: ContentHAlign,
+     pub display: DisplayType,
+     pub float: Float,
+     pub padding: BoxDimension,
+@@ -249,6 +262,7 @@ impl Element {
+             zindex: 0,
+             display: DisplayType::Inline,
+             float: Float::None,
++            content_halign: ContentHAlign::default(),
+             padding: BoxDimension::default(),
+             margin: BoxDimension::default(),
+             border: BoxDimension::default(),
+@@ -385,6 +399,11 @@ impl Element {
+         self.min_height = height;
+         self
+     }
++
++    pub fn content_halign(mut self, align: ContentHAlign) -> Self {
++        self.content_halign = align;
++        self
++    }
+ }
+
+ #[derive(Debug, Clone)]
+@@ -745,6 +764,7 @@ impl crate::TermWindow {
+                 // Respect min-width
+                 max_x = max_x.max(min_width);
+
++                let content_width = block_pixel_width;
+                 let mut float_max_x = (max_x + float_width).min(max_width);
+
+                 let pixel_height = (y_coord + block_pixel_height).max(min_height);
+@@ -757,7 +777,14 @@ impl crate::TermWindow {
+                             kid.translate(euclid::vec2(x, 0.));
+                         }
+                         _ => {}
+                     }
++                    if element.content_halign == ContentHAlign::Center {
++                        if child.float == Float::None {
++                            let centering_offset =
++                                (max_x.min(max_width) - content_width) / 2.0;
++                            kid.translate(euclid::vec2(centering_offset, 0.));
++                        }
++                    }
+                     match child.vertical_align {
+                         VerticalAlign::Bottom => {
+                             kid.translate(euclid::vec2(0., pixel_height - kid.bounds.height()));
+diff --git i/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs w/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs
+--- i/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs
++++ w/wezterm-gui/src/termwindow/render/fancy_tab_bar.rs
+@@ -1,6 +1,7 @@
+ use crate::customglyph::*;
+ use crate::tabbar::{TabBarItem, TabEntry};
+ use crate::termwindow::box_model::*;
++use crate::termwindow::box_model::ContentHAlign;
+ use crate::termwindow::render::corners::*;
+
+ use crate::termwindow::render::window_buttons::window_button_element;
+@@ -341,6 +342,10 @@ impl crate::TermWindow {
+                 TabBarItem::Tab { tab_idx, active } => {
+                     let mut elem = item_to_elem(item);
+                     elem.max_width = Some(Dimension::Pixels(max_tab_width));
++                    if self.config.stretch_fancy_tab_bar {
++                        elem.min_width = Some(Dimension::Pixels(max_tab_width));
++                        elem.content_halign = ContentHAlign::Center;
++                    }
+                     elem.content = match elem.content {
+                         ElementContent::Text(_) => unreachable!(),
+                         ElementContent::Poly { .. } => unreachable!(),

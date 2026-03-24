@@ -87,6 +87,7 @@ let
     wezterm = prev.wezterm.overrideAttrs (oldAttrs: {
       patches = (oldAttrs.patches or [ ]) ++ [
         ./wezterm_custom_braille_glyphs.patch
+        ./wezterm_stretch_fancy_tab_bar.patch
       ];
     });
   };
