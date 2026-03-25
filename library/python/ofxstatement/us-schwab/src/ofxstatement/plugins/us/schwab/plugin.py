@@ -47,6 +47,7 @@ class Parser(CsvStatementParser):
         "DEPOSIT": "DEP",
         "INTADJUST": "INT",
         "TRANSFER": "XFER",
+        "DEBIT": "DEBIT",
         "VISA": "POS",
     }
 

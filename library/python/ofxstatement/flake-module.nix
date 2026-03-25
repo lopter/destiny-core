@@ -38,8 +38,6 @@
       };
     in
     {
-      packages.ofxstatement-us-schwab = ofxstatement-us-schwab;
-
       devShells.ofxstatement = pkgs.mkShell {
         buildInputs = [
           ofxstatement-us-schwab

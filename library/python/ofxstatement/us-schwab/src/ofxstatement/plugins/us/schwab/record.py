@@ -23,23 +23,25 @@ from typing import List
 class CsvIndexes(enum.Enum):
 
     DATE = 0
-    TYPE = 1
-    CHECK_NUMBER = 2
-    DESCRIPTION = 3
-    WITHDRAWAL = 4
-    DEPOSIT = 5
-    BALANCE = 6
+    STATUS = 1
+    TYPE = 2
+    CHECK_NUMBER = 3
+    DESCRIPTION = 4
+    WITHDRAWAL = 5
+    DEPOSIT = 6
+    BALANCE = 7
 
 
 class Record:
 
-    date: str = None
-    type: str = None
-    check_number: str = None
-    description: str = None
-    withdrawal: str = None
-    deposit: str = None
-    balance: str = None
+    date: str = ""
+    status: str = ""
+    type: str = ""
+    check_number: str = ""
+    description: str = ""
+    withdrawal: str = ""
+    deposit: str = ""
+    balance: str = ""
 
     def __init__(self, line: List[str]) -> None:
         print("line: {}".format(line))

@@ -1,36 +1,36 @@
---- ofxstatement-orig/src/ofxstatement/plugin.py	2026-03-22 23:13:53.539756376 -0700
-+++ ofxstatement-patched/src/ofxstatement/plugin.py	2026-03-22 23:14:30.206061417 -0700
-@@ -3,14 +3,16 @@
+diff --git i/src/ofxstatement/plugin.py w/src/ofxstatement/plugin.py
+index 4702790..4bc07b7 100644
+--- i/src/ofxstatement/plugin.py
++++ w/src/ofxstatement/plugin.py
+@@ -3,11 +3,13 @@
  Plugins are objects that configures and coordinates conversion machinery.
  """
- 
+
 -import pkg_resources
 +import importlib.metadata
- 
- 
+
+
  def get_plugin(name, ui, settings):
 -    plugins = list(pkg_resources.iter_entry_points('ofxstatement', name))
-+    plugins = importlib.metadata.entry_points(
++    plugins = list(importlib.metadata.entry_points(
 +        group='ofxstatement', name=name,
-+    )
++    ))
      if not plugins:
          raise PluginNotRegistered(name)
--    if len(plugins) > 1:
-+    if len(list(plugins)) > 1:
-         raise PluginNameConflict(plugins)
-     pcls = plugins[0].load()
-     plugin = pcls(ui, settings)
-@@ -22,7 +24,7 @@
- 
+     if len(plugins) > 1:
+@@ -22,7 +24,7 @@ def list_plugins():
+
          [(name, plugin_class)]
      """
 -    plugin_eps = pkg_resources.iter_entry_points('ofxstatement')
 +    plugin_eps = importlib.metadata.entry_points(group='ofxstatement')
      return sorted((ep.name, ep.load()) for ep in plugin_eps)
- 
- 
---- ofxstatement-orig/src/ofxstatement/tool.py	2026-03-22 23:13:53.541252166 -0700
-+++ ofxstatement-patched/src/ofxstatement/tool.py	2026-03-22 23:14:31.836536474 -0700
+
+
+diff --git i/src/ofxstatement/tool.py w/src/ofxstatement/tool.py
+index 172a9e9..0eeb266 100644
+--- i/src/ofxstatement/tool.py
++++ w/src/ofxstatement/tool.py
 @@ -1,12 +1,11 @@
  """Command line tool for converting statements to OFX format
  """
@@ -39,19 +39,19 @@
  import argparse
  import subprocess
  import logging
- 
+
 -import pkg_resources
 -
  from ofxstatement import ui, configuration, plugin, ofx, exceptions
- 
- 
-@@ -14,8 +13,7 @@
- 
- 
+
+
+@@ -14,8 +13,7 @@ log = logging.getLogger(__name__)
+
+
  def get_version():
 -    dist = pkg_resources.get_distribution("ofxstatement")
 -    return dist.version
 +    return importlib.metadata.version("ofxstatement")
- 
- 
+
+
  def configure_logging(args):
