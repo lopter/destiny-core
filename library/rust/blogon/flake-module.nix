@@ -40,7 +40,7 @@
             cargo-leptos
             dart-sass
             makeWrapper
-            wasm-bindgen-cli
+            wasm-bindgen-cli_0_2_108
           ];
           doCheck = false;
           doNotPostBuildInstallCargoBinaries = true;
