@@ -95,15 +95,14 @@
               --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
               --bind "$HOME/src" "$HOME/src" \
               --bind "$HOME/projs" "$HOME/projs" \
-              --bind "$HOME/.claude" "$HOME/.claude" \
-              --bind "$HOME/.local" "$HOME/.local" \
               --bind "$HOME/.cache" "$HOME/.cache" \
+              --bind "$HOME/.claude" "$HOME/.claude" \
+              --bind "$HOME/.claude.json" "$HOME/.claude.json" \
               --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
               --ro-bind "$HOME/.config" "$HOME/.config" \
               --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig" \
               --unshare-pid \
               --die-with-parent \
-              --new-session \
               -- "$@"
         '';
       };
