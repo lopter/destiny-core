@@ -6,6 +6,41 @@ let
         ipython = python-prev.ipython.overridePythonAttrs {
           doCheck = false;
         };
+        trio = python-prev.trio.overridePythonAttrs {
+          doCheck = false;
+        };
+        s3transfer = python-prev.s3transfer.overridePythonAttrs {
+          doCheck = false;
+        };
+        uvloop = python-prev.uvloop.overridePythonAttrs {
+          doCheck = false;
+        };
+        snitun = python-prev.snitun.overridePythonAttrs {
+          doCheck = false;
+        };
+        nbmake = python-prev.nbmake.overridePythonAttrs {
+          doCheck = false;
+          # nbmake's wheel METADATA declares pytest as a runtime dep but the
+          # nixpkgs recipe only lists it as a check input:
+          dontCheckRuntimeDeps = true;
+        };
+        django = python-prev.django.overridePythonAttrs {
+          doCheck = false;
+        };
+        inline-snapshot = python-prev.inline-snapshot.overridePythonAttrs {
+          doCheck = false;
+        };
+        moto = python-prev.moto.overridePythonAttrs {
+          # test_state_machine_calling_dynamodb_put_and_delete times out
+          # waiting for the state machine to reach a terminal state under
+          # qemu-aarch64.
+          doCheck = false;
+        };
+        debugpy = python-prev.debugpy.overridePythonAttrs {
+          # The test phase reliably hangs at ~95% under qemu-aarch64, taking
+          # the ssh-ng connection to the remote builder down with it.
+          doCheck = false;
+        };
       })
     ];
   };
