@@ -83,6 +83,7 @@
         name = "claude-sandbox";
         runtimeInputs = with pkgs; [ bubblewrap ];
         text = ''
+          : "''${SHARED_CLAUDE_TMP:?"Please set SHARED_CLAUDE_TMP to a directory you wanna share with claude."}"
           exec bwrap \
               --ro-bind /nix /nix \
               --ro-bind /etc /etc \
@@ -91,6 +92,7 @@
               --dev /dev \
               --tmpfs /tmp \
               --tmpfs "$HOME" \
+              --bind "$SHARED_CLAUDE_TMP" "$SHARED_CLAUDE_TMP" \
               --bind "$HOME/archives/claude" "$HOME/archives/claude" \
               --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
               --bind "$HOME/src" "$HOME/src" \
@@ -104,6 +106,32 @@
               --unshare-pid \
               --die-with-parent \
               -- "$@"
+        '';
+      };
+
+      packages.ssh-untrusted = pkgs.writeShellApplication {
+        name = "ssh-untrusted";
+        runtimeInputs = with pkgs; [ openssh ];
+        text = ''
+          exec ssh \
+            -o ForwardAgent=no                  \
+            -o GlobalKnownHostsFile=/dev/null   \
+            -o StrictHostKeyChecking=no         \
+            -o UserKnownHostsFile=/dev/null     \
+            "$@"
+        '';
+      };
+
+      packages.scp-untrusted = pkgs.writeShellApplication {
+        name = "scp-untrusted";
+        runtimeInputs = with pkgs; [ openssh ];
+        text = ''
+          exec scp \
+            -o ForwardAgent=no                  \
+            -o GlobalKnownHostsFile=/dev/null   \
+            -o StrictHostKeyChecking=no         \
+            -o UserKnownHostsFile=/dev/null     \
+            "$@"
         '';
       };
 
