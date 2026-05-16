@@ -90,6 +90,7 @@
               --ro-bind /run /run \
               --proc /proc \
               --dev /dev \
+              --dev-bind-try /dev/kvm /dev/kvm \
               --tmpfs /tmp \
               --tmpfs "$HOME" \
               --bind "$SHARED_CLAUDE_TMP" "$SHARED_CLAUDE_TMP" \
@@ -101,8 +102,13 @@
               --bind "$HOME/.claude" "$HOME/.claude" \
               --bind "$HOME/.claude.json" "$HOME/.claude.json" \
               --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
-              --ro-bind "$HOME/.config" "$HOME/.config" \
+              --ro-bind-try "$HOME/.config/direnv" "$HOME/.config/direnv" \
+              --ro-bind-try "$HOME/.config/gh" "$HOME/.config/gh" \
+              --ro-bind-try "$HOME/.config/git" "$HOME/.config/git" \
+              --ro-bind-try "$HOME/.config/nix" "$HOME/.config/nix" \
               --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig" \
+              --ro-bind-try "$HOME/.local/state/nix" "$HOME/.local/state/nix" \
+              --ro-bind-try "$HOME/.nix-profile" "$HOME/.nix-profile" \
               --unshare-pid \
               --die-with-parent \
               -- "$@"
