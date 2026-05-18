@@ -107,7 +107,7 @@ class BackupJob:
     def subject(self, status: str) -> str:
         raise NotImplementedError
 
-    def setup_debug_script(self) -> None:
+    def setup_debug_scripts(self) -> None:
         raise NotImplementedError
 
 
@@ -180,27 +180,34 @@ class RsyncBackupJob(BackupJob):
         )
 
     @override
-    def setup_debug_script(self) -> None:
+    def setup_debug_scripts(self) -> None:
         rsync_commander = RsyncCommands(
             self.remote_host,
             self.local_path,
             self.remote_path,
         )
-        server_cmd = rsync_commander.server_mirror_copy(self.direction)
-        certificate_id = f"{socket.gethostname()}-debug-dump-{self.name}"
-        with (
-            self.ssh_ca.issue_cert(certificate_id, server_cmd) as certificate,
-            (self.tmp_dir / "script.sh").open("wb") as fp,
+        opposite = (
+            config.BackupDirection.PULL
+            if self.direction == config.BackupDirection.PUSH
+            else config.BackupDirection.PUSH
+        )
+        for direction, script_name, cert_name in (
+            (self.direction, "dump.sh", "ssh-cert-dump.pub"),
+            (opposite, "restore.sh", "ssh-cert-restore.pub"),
         ):
-            certificate_copy = self.tmp_dir / "ssh-cert.pub"
-            _ = shutil.copy2(certificate, certificate_copy)
+            server_cmd = rsync_commander.server_mirror_copy(direction)
+            cert_id = f"{socket.gethostname()}-debug-{direction.value}-{self.name}"
+            with self.ssh_ca.issue_cert(cert_id, server_cmd) as certificate:
+                certificate_copy = self.tmp_dir / cert_name
+                _ = shutil.copy2(certificate, certificate_copy)
             cmd = rsync_commander.mirror_copy(
-                self.direction,
+                direction,
                 self.private_key,
                 certificate_copy,
             )
-            fp.write(shlex.join(cmd).encode())
-            fp.write("\n".encode())
+            (self.tmp_dir / script_name).write_bytes(
+                shlex.join(cmd).encode() + b"\n"
+            )
 
 
 class ResticB2BackupJob(BackupJob):
@@ -232,7 +239,7 @@ class ResticB2BackupJob(BackupJob):
         self.b2_application_key: str = restic_details.b2.application_key
         self.cache_dir: Path = restic_details.cache_dir
 
-    def _write_script(self) -> Path:
+    def _write_dump_script(self) -> Path:
         local_path = shlex.quote(str(self.local_path))
         cache_dir = shlex.quote(str(self.cache_dir))
         tag_options = " ".join(f"--tag {tag}" for tag in self.TAGS)
@@ -240,7 +247,7 @@ class ResticB2BackupJob(BackupJob):
             one_file_system_option = "--one-file-system"
         else:
             one_file_system_option = ""
-        script_path = self.tmp_dir / "script.sh"
+        script_path = self.tmp_dir / "dump.sh"
         with script_path.open("wb") as fp:
             os.fchmod(fp.fileno(), 0o750)
             written = fp.write(
@@ -270,7 +277,7 @@ restic --quiet check
     def run(self) -> BackupResult:
         result = BackupResult(self.tmp_dir)
         with result.tmp_capture_files():
-            script_path = self._write_script()
+            script_path = self._write_dump_script()
             result.log.append(
                 f"INFO: Executing {script_path}, see details in attached files."
             )
@@ -296,6 +303,30 @@ restic --quiet check
             host=socket.gethostname(),
         )
 
+    def _write_restore_script(self) -> Path:
+        # Restic-b2 jobs are effectively always PUSH (local_path → remote
+        # repository), so the natural restore target is self.local_path.
+        dest_path = shlex.quote(str(self.local_path))
+        cache_dir = shlex.quote(str(self.cache_dir))
+        script_path = self.tmp_dir / "restore.sh"
+        with script_path.open("wb") as fp:
+            os.fchmod(fp.fileno(), 0o750)
+            written = fp.write(
+                f"""#!/bin/sh
+export B2_ACCOUNT_ID={self.b2_key_id}
+export B2_ACCOUNT_KEY={self.b2_application_key}
+set -x
+exec restic                                 \\
+    --repo {self.repository}                \\
+    --password-file {self.password_path}    \\
+    --cache-dir {cache_dir}                 \\
+    restore --target {dest_path} latest
+""".encode()
+            )
+            assert written > 0
+        return script_path
+
     @override
-    def setup_debug_script(self) -> None:
-        _ = self._write_script()
+    def setup_debug_scripts(self) -> None:
+        _ = self._write_dump_script()
+        _ = self._write_restore_script()

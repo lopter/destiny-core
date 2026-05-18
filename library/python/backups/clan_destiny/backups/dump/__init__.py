@@ -8,7 +8,6 @@ import logging
 import os
 import smtplib
 import socket
-import tempfile
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -35,21 +34,6 @@ def dump() -> None:
 @click.pass_context
 def is_mounted_command(ctx: click.Context, path: Path) -> None:
     ctx.exit(0 if asyncio.run(utils.is_mounted(path)) else 1)
-
-
-@dump.command(
-    name="setup-debug-script",
-    help=(
-        "Given the name of a backup job setup a script "
-        "to manually debug or run a backup for it."
-    ),
-)
-@click.argument("job_name")
-@click.pass_context
-def setup_debug_script_command(ctx: click.Context, job_name: str) -> None:
-    path = setup_debug_script(_get_config(ctx), job_name, socket.getfqdn())
-    click.echo(f"A manual backup script has been written to {path}.\n")
-    click.echo("Do not forget to delete this directory once you are done.")
 
 
 @dump.command(name="run", help="Dump all backups defined for this host.")
@@ -185,17 +169,3 @@ def run(cfg: config.Config, host_fqdn: str) -> None:
         return
 
     logger.info(f"{job_count}/{job_total} backup jobs ran successfully")
-
-
-def setup_debug_script(
-    cfg: config.Config,
-    job_name: str,
-    host_fqdn: str,
-) -> Path:
-    job = cfg.jobs_by_name.get(job_name)
-    if job is None or job.local_host != host_fqdn:
-        raise ValueError(f"Job {job_name} not found on this host")
-
-    tmp_dir = Path(tempfile.mkdtemp(suffix=job_name, prefix="backups"))
-    BackupJob.from_name_and_config(job_name, cfg, tmp_dir).setup_debug_script()
-    return tmp_dir

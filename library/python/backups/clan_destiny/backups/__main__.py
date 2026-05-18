@@ -9,6 +9,7 @@ from pathlib import Path
 from clan_destiny.backups import (
     config,
     dump,
+    interactive,
     restore,
     sshd_agent,
 )
@@ -77,6 +78,7 @@ def validate_config(
 
 
 main.add_command(dump.dump)
+main.add_command(interactive.interactive)
 main.add_command(restore.restore)
 main.add_command(sshd_agent.sshd_agent)
 
