@@ -101,6 +101,7 @@
               --bind "$HOME/.cache" "$HOME/.cache" \
               --bind "$HOME/.claude" "$HOME/.claude" \
               --bind "$HOME/.claude.json" "$HOME/.claude.json" \
+              --bind "$HOME/.codex" "$HOME/.codex" \
               --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
               --ro-bind-try "$HOME/.config/direnv" "$HOME/.config/direnv" \
               --ro-bind-try "$HOME/.config/gh" "$HOME/.config/gh" \
