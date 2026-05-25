@@ -272,7 +272,7 @@ directory.
     show_default=True,
 )
 def init(pass_dir: str) -> None:
-    cmd = ["vault", "operator", "init", "-status"]
+    cmd = ["bao", "operator", "init", "-status"]
     logging.info(
         f"Calling `{', '.join(cmd)}' to check if vault is already initialized."
     )
@@ -288,7 +288,7 @@ def init(pass_dir: str) -> None:
 
     vault_init = subprocess.run(
         [
-            "vault",
+            "bao",
             "operator",
             "init",
             "-format=json",
@@ -313,8 +313,8 @@ def init(pass_dir: str) -> None:
 
     logging.info("Enabling the KV v2 secrets engine at kv/")
     vault_env = os.environ.copy()
-    vault_env["VAULT_TOKEN"] = root_token
-    cmd = ["vault", "secrets", "enable", "-version=2", "kv"]
+    vault_env["BAO_TOKEN"] = root_token
+    cmd = ["bao", "secrets", "enable", "-version=2", "kv"]
     subprocess.run(cmd, env=vault_env, check=True)
 
 
@@ -334,7 +334,7 @@ def unseal(pass_dir: str) -> None:
 
 def _unseal(unseal_key: str) -> None:
     logging.info("Unsealing vault")
-    vault = pexpect.spawn("vault operator unseal")
+    vault = pexpect.spawn("bao operator unseal")
     vault.expect("Unseal Key")
     vault.sendline(unseal_key)
     vault.wait()
@@ -401,7 +401,7 @@ def rotate_approle(
             sys.exit(1)
 
     vault_env = os.environ.copy()
-    vault_env["VAULT_TOKEN"] = utils.pass_store.show(vault_root_token_pass_name)
+    vault_env["BAO_TOKEN"] = utils.pass_store.show(vault_root_token_pass_name)
     vault_call = functools.partial(
         subprocess.run,
         check=True,
@@ -414,19 +414,19 @@ def rotate_approle(
 
     auth_methods = json.loads(
         vault_call(
-            ["vault", "auth", "list", "-format=json"],
+            ["bao", "auth", "list", "-format=json"],
             capture_output=True,
         ).stdout
     )
     if "approle/" not in auth_methods:
         logging.info("Enabling the approle auth method at approle/")
-        vault_call(["vault", "auth", "enable", "approle"])
+        vault_call(["bao", "auth", "enable", "approle"])
 
     logging.info(f"Making vault calls to create AppRole {role}")
 
     vault_call(
         [
-            "vault",
+            "bao",
             "write",
             vault_approle_path,
             f"token_policies={vault_policy_name}",
@@ -435,12 +435,12 @@ def rotate_approle(
         ]
     )
 
-    cmd = ["vault", "read", "-format=json", f"{vault_approle_path}/role-id"]
+    cmd = ["bao", "read", "-format=json", f"{vault_approle_path}/role-id"]
     create_role_id = vault_call(cmd, capture_output=True)
     role_id = json.loads(create_role_id.stdout)["data"]["role_id"]
 
     cmd = [
-        "vault",
+        "bao",
         "write",
         "-force",
         "-format=json",
@@ -456,7 +456,7 @@ def rotate_approle(
     utils.clan.vars_set(machine, vars)
 
     logging.info(f"Calling vault policy to create policy {vault_policy_name}")
-    cmd = ["vault", "policy", "write", vault_policy_name, str(vault_policy_path)]
+    cmd = ["bao", "policy", "write", vault_policy_name, str(vault_policy_path)]
     vault_call(cmd)
 
     logging.info("All done")

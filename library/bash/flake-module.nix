@@ -48,11 +48,11 @@
       };
       packages.vault-shell = pkgs.writeShellScriptBin "vault-shell" ''
         cleanup() {
-          shred -f ~/.vault-token
-          rm -vf ~/.vault-token
+          shred -f ~/.vault-token ~/.bao-token
+          rm -vf ~/.vault-token ~/.bao-token
         }
         trap cleanup EXIT INT QUIT TERM
-        vault login
+        bao login
         PS1="\n(vault) ''${PS1:2}" $SHELL -i
       '';
 
