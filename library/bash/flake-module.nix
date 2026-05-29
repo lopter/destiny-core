@@ -88,6 +88,7 @@
               --ro-bind /nix /nix \
               --ro-bind /etc /etc \
               --ro-bind /run /run \
+              --ro-bind /bin /bin \
               --proc /proc \
               --dev /dev \
               --dev-bind-try /dev/kvm /dev/kvm \
