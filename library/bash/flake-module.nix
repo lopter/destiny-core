@@ -89,6 +89,7 @@
               --ro-bind /etc /etc \
               --ro-bind /run /run \
               --ro-bind /bin /bin \
+              --ro-bind /usr/bin /usr/bin \
               --proc /proc \
               --dev /dev \
               --dev-bind-try /dev/kvm /dev/kvm \
