@@ -142,7 +142,11 @@ def pre_dump(ctx: _Ctx) -> None:
     except hookenv.HookEnvError as ex:
         _die(str(ex))
 
-    _remove_stale_overlay(ctx.overlay_file)
+    # NB: a pre-existing overlay file is removed only inside create_overlay,
+    # AFTER QMP confirms the device is on the base — never here. Unlinking it
+    # before that check would orphan an in-use inode if a previous run left the
+    # VM live on the overlay, losing every post-snapshot guest write on the
+    # next QEMU restart.
     try:
         with qmp.QMPClient(ctx.qmp_socket) as client:
             if not _vm_is_running(client):
@@ -291,23 +295,6 @@ def _load_env_or_die(expected_action: str) -> hookenv.HookEnv:
             f"{expected_action!r} hook"
         )
     return env
-
-
-def _remove_stale_overlay(overlay_file: str) -> None:
-    """Remove an overlay file left behind by an interrupted previous run.
-
-    `create_overlay` independently refuses to stack overlays (it checks the
-    live device), so removing a stale *file* here only clears disk debris from
-    a run that died before QEMU ever opened it; it never touches an overlay the
-    VM is actively using (that path is guarded by create_overlay).
-    """
-    try:
-        os.unlink(overlay_file)
-        logger.warning("removed stale overlay file %s", overlay_file)
-    except FileNotFoundError:
-        pass
-    except OSError as ex:
-        _die(f"cannot remove stale overlay {overlay_file}: {ex}")
 
 
 def _remove_overlay_file(overlay_file: str) -> None:

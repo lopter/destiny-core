@@ -6,7 +6,8 @@ active-commit state machine, and dangling-overlay detection are exercised
 without a VM.
 """
 
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -14,6 +15,11 @@ from clan_destiny.qemu_backup_hooks import qmp, snapshot
 
 BASE = "/stash/volumes/qemu-etke-cc/disk.raw"
 OVERLAY = "/stash/volumes/qemu-etke-cc/.clan-destiny-backup-overlay.qcow2"
+
+
+def _client(fake: "_FakeClient") -> qmp.QMPClient:
+    """Present the duck-typed fake as a QMPClient for the typed snapshot API."""
+    return cast(qmp.QMPClient, fake)
 
 
 def _query_block_on_base() -> list[dict[str, Any]]:
@@ -101,7 +107,7 @@ def test_create_overlay_happy_path() -> None:
         query_block=[_query_block_on_base(), _query_block_with_overlay()],
     )
     dev = snapshot.create_overlay(
-        client,  # type: ignore[arg-type]
+        _client(client),
         base_image=BASE,
         overlay_file=OVERLAY,
     )
@@ -121,9 +127,69 @@ def test_create_overlay_refuses_to_stack() -> None:
     client = _FakeClient(query_block=[_query_block_with_overlay()])
     with pytest.raises(snapshot.SnapshotError, match="already has an overlay"):
         snapshot.create_overlay(
-            client,  # type: ignore[arg-type]
+            _client(client),
             base_image=BASE,
             overlay_file=OVERLAY,
+        )
+    assert not any(c[0] == "blockdev-snapshot-sync" for c in client.calls)
+
+
+def test_create_overlay_removes_orphaned_file_only_when_on_base(
+    tmp_path: Path,
+) -> None:
+    # device IS on the base, and a stale overlay file from a dead prior run is
+    # present: it is orphaned debris and must be removed so the snapshot can
+    # proceed (blockdev-snapshot-sync would otherwise fail on the existing
+    # file).
+    overlay = tmp_path / "overlay.qcow2"
+    overlay.write_text("stale")
+    client = _FakeClient(
+        query_block=[_query_block_on_base(), _query_block_with_overlay()],
+    )
+    snapshot.create_overlay(
+        _client(client),
+        base_image=BASE,
+        overlay_file=str(overlay),
+    )
+    assert not overlay.exists()  # orphaned file removed
+    assert any(c[0] == "blockdev-snapshot-sync" for c in client.calls)
+
+
+def test_create_overlay_does_not_unlink_live_overlay_file(
+    tmp_path: Path,
+) -> None:
+    # REGRESSION: device is live on an overlay (a prior run died after the
+    # snapshot). create_overlay must refuse AND must NOT unlink the overlay
+    # file — unlinking an in-use overlay orphans the inode and loses every
+    # post-snapshot guest write on the next QEMU restart.
+    overlay = tmp_path / "overlay.qcow2"
+    overlay.write_text("LIVE OVERLAY -- guest is writing here")
+    client = _FakeClient(query_block=[_query_block_with_overlay()])
+    with pytest.raises(snapshot.SnapshotError, match="already has an overlay"):
+        snapshot.create_overlay(
+            _client(client),
+            base_image=BASE,
+            overlay_file=str(overlay),
+        )
+    assert overlay.exists()  # the live overlay file was NOT touched
+    assert overlay.read_text() == "LIVE OVERLAY -- guest is writing here"
+    assert not any(c[0] == "blockdev-snapshot-sync" for c in client.calls)
+
+
+def test_create_overlay_orphan_unlink_error_fails_closed(
+    tmp_path: Path,
+) -> None:
+    # device on base, but the orphaned overlay path is a non-empty DIRECTORY
+    # (os.unlink raises): fail closed rather than letting snapshot-sync hit it.
+    overlay_dir = tmp_path / "overlay.qcow2"
+    overlay_dir.mkdir()
+    (overlay_dir / "occupied").write_text("x")
+    client = _FakeClient(query_block=[_query_block_on_base()])
+    with pytest.raises(snapshot.SnapshotError, match="orphaned overlay"):
+        snapshot.create_overlay(
+            _client(client),
+            base_image=BASE,
+            overlay_file=str(overlay_dir),
         )
     assert not any(c[0] == "blockdev-snapshot-sync" for c in client.calls)
 
@@ -142,7 +208,7 @@ def test_create_overlay_propagates_qmp_error() -> None:
     client = _ErrClient(query_block=[_query_block_on_base()])
     with pytest.raises(snapshot.SnapshotError, match="blockdev-snapshot-sync"):
         snapshot.create_overlay(
-            client,  # type: ignore[arg-type]
+            _client(client),
             base_image=BASE,
             overlay_file=OVERLAY,
         )
@@ -166,7 +232,7 @@ def test_commit_overlay_happy_path() -> None:
             },
         },
     )
-    snapshot.commit_overlay(client, base_image=BASE)  # type: ignore[arg-type]
+    snapshot.commit_overlay(_client(client), base_image=BASE)
     commands = [c[0] for c in client.calls]
     assert "block-commit" in commands
     assert "block-job-complete" in commands
@@ -174,7 +240,7 @@ def test_commit_overlay_happy_path() -> None:
 
 def test_commit_overlay_noop_when_on_base() -> None:
     client = _FakeClient(query_block=[_query_block_on_base()])
-    snapshot.commit_overlay(client, base_image=BASE)  # type: ignore[arg-type]
+    snapshot.commit_overlay(_client(client), base_image=BASE)
     assert not any(c[0] == "block-commit" for c in client.calls)
 
 
@@ -198,7 +264,7 @@ def test_commit_overlay_detects_dangling_overlay() -> None:
         },
     )
     with pytest.raises(snapshot.SnapshotError, match="dangling"):
-        snapshot.commit_overlay(client, base_image=BASE)  # type: ignore[arg-type]
+        snapshot.commit_overlay(_client(client), base_image=BASE)
 
 
 def test_commit_overlay_job_error_raises() -> None:
@@ -219,4 +285,4 @@ def test_commit_overlay_job_error_raises() -> None:
         },
     )
     with pytest.raises(snapshot.SnapshotError, match="failed"):
-        snapshot.commit_overlay(client, base_image=BASE)  # type: ignore[arg-type]
+        snapshot.commit_overlay(_client(client), base_image=BASE)

@@ -33,6 +33,7 @@ socket and rsync path contract.
 """
 
 import logging
+import os
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -159,6 +160,15 @@ def create_overlay(
             "previous backup likely did not complete its commit; investigate "
             "before retrying."
         )
+    # The device is confirmed ON THE BASE here, so any pre-existing file at
+    # `overlay_file` is orphaned debris from a previous run that died before
+    # commit *after which QEMU was restarted onto the base* — NOT an overlay
+    # the VM is currently using (that case is the refusal above). Only now is
+    # it safe to remove it; blockdev-snapshot-sync would otherwise fail because
+    # the overlay path already exists. We must NOT do this before the QMP
+    # check: unlinking a live overlay orphans an in-use inode and loses every
+    # post-snapshot guest write if QEMU later restarts.
+    _remove_orphaned_overlay(overlay_file)
     try:
         client.execute(
             "blockdev-snapshot-sync",
@@ -175,6 +185,22 @@ def create_overlay(
         ) from ex
     # Re-read so the caller sees the overlay as the active layer.
     return find_device_for_image(client.execute("query-block"), base_image)
+
+
+def _remove_orphaned_overlay(overlay_file: str) -> None:
+    """Remove an orphaned overlay file, having already confirmed via QMP that
+    the device is on the base. Fails closed: an unlink error (e.g. EACCES,
+    EISDIR) aborts the snapshot rather than letting blockdev-snapshot-sync hit
+    a pre-existing file."""
+    try:
+        os.unlink(overlay_file)
+    except FileNotFoundError:
+        return
+    except OSError as ex:
+        raise SnapshotError(
+            f"cannot remove orphaned overlay file {overlay_file}: {ex}"
+        ) from ex
+    logger.warning("removed orphaned overlay file %s", overlay_file)
 
 
 def commit_overlay(

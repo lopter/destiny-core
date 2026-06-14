@@ -15,7 +15,6 @@
           dependencies = [ ps.click ];
 
           nativeCheckInputs = [
-            ps.dobles
             ps.pytest
           ];
         };
