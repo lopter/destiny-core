@@ -59,6 +59,7 @@
         ./library/python/hass-pam-authenticate/flake-module.nix
         ./library/python/monfree/flake-module.nix
         ./library/python/ofxstatement/flake-module.nix
+        ./library/python/qemu-backup-hooks/flake-module.nix
         ./library/python/toolbelt/flake-module.nix
 
         ./library/rust/blogon/flake-module.nix
@@ -194,6 +195,8 @@
                 "library/python/backups" = mkConfig self'.packages.backups;
                 "library/python/toolbelt" = mkConfig self'.packages.toolbelt;
                 "library/python/monfree" = mkConfig self'.packages.monfree;
+                "library/python/qemu-backup-hooks" =
+                  mkConfig self'.packages.qemu-backup-hooks;
               };
             programs.ruff.check = true;
             programs.ruff.format = true;

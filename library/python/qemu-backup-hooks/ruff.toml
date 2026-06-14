@@ -1,0 +1,4 @@
+# The clan-destiny hook sources follow an 80-column limit (matching the backups
+# package and the implementation spec); set ruff's formatter and linter to agree
+# so treefmt does not reflow them back to its 88-column default.
+line-length = 80
