@@ -1,25 +1,33 @@
-"""CLI for the etke-cc QEMU backup hooks (clan-destiny-backups, spec §2.5).
+"""clan-destiny-backups hooks to back up a live QEMU VM disk (spec §2.5).
+
+A generic, deployment-agnostic tool: the VM is located entirely by CLI flags
+(`--qmp-socket`, `--base-image`, `--overlay-file`), so any deployment can wrap
+it. The VM-specific paths are injected by the wrapper whose absolute path goes
+in a job's preDumpCommand/postDumpCommand/etc.
 
 One multiplexed console script with four subcommands matching the four hook
-slots, plus the shared options that locate the VM:
+slots:
 
     clan-destiny-qemu-backup-hooks pre-dump      ...   (prints rsync source)
     clan-destiny-qemu-backup-hooks post-dump     ...   (commits the overlay)
     clan-destiny-qemu-backup-hooks pre-restore   ...
     clan-destiny-qemu-backup-hooks post-restore  ...
 
-The job is an rsync PUSH (jellicent -> ashpool), so all four hook slots are
-available. Only dump hooks do real QEMU work; restore hooks guard the VM so a
-restore cannot overwrite a live disk and re-arm it afterwards.
+Hooks are push-only (the runner only runs them on push jobs), so all four
+slots are available. Only the dump hooks do real QEMU work; the restore hooks
+guard the VM so a restore cannot overwrite a live disk.
 
 Dump lifecycle (the running VM stays up the whole time):
   pre-dump   : `blockdev-snapshot-sync` to an overlay so writes divert off the
-               base; print the base image path (under localPath) for rsync.
+               base; print the base image path (under localPath) for rsync. On
+               any failure it rolls back its own overlay (the runner will NOT
+               run post-dump if pre-dump fails).
   rsync      : copies the now-quiescent base.
   post-dump  : `block-commit` the overlay back into the base regardless of the
-               transfer's RUN_STATUS, and delete the overlay.
+               transfer's RUN_STATUS, verify the base is the active layer
+               again, and delete the overlay.
 
-Restore lifecycle (restore reverses direction: ashpool -> jellicent):
+Restore lifecycle (restore reverses direction):
   pre-restore : refuse unless the VM is stopped, so we never overwrite a disk
                 in use; print the base image path as the restore destination.
   post-restore: a no-op hook that just logs (the operator starts the VM).
@@ -43,15 +51,16 @@ from clan_destiny.qemu_backup_hooks import hookenv, qmp, snapshot
 
 logger = logging.getLogger("qemu_backup_hooks.cli")
 
-DEFAULT_QMP_SOCKET = "/run/qemu-etke-cc/qmp.sock"
-DEFAULT_BASE_IMAGE = "/stash/volumes/qemu-etke-cc/disk.raw"
-# The overlay lives next to the base but is a dotfile so an rsync of the base
-# file alone never copies it; it is removed after the commit. (We print the
-# base FILE as the rsync source, so only disk.raw is transferred anyway, but
-# the dotfile name is defensive in case the source is ever widened.)
-DEFAULT_OVERLAY = (
-    "/stash/volumes/qemu-etke-cc/.clan-destiny-backup-overlay.qcow2"
-)
+
+def _default_overlay_for(base_image: str) -> str:
+    """A sibling dotfile of the base image, used when --overlay-file is unset.
+
+    A dotfile next to the base means an rsync of the base FILE never copies it
+    (and even a directory-wide rsync would skip a dotfile only by intent); it
+    is created during a dump and removed after the commit.
+    """
+    base = Path(base_image)
+    return str(base.with_name(f".{base.name}.clan-destiny-backup-overlay"))
 
 
 def _die(message: str) -> NoReturn:
@@ -84,34 +93,36 @@ class _Ctx:
 @click.group(help=__doc__)
 @click.option(
     "--qmp-socket",
-    default=DEFAULT_QMP_SOCKET,
-    show_default=True,
+    required=True,
     help="Path to the VM's QMP unix socket.",
 )
 @click.option(
     "--base-image",
-    default=DEFAULT_BASE_IMAGE,
-    show_default=True,
-    help="Path to the VM's base raw disk image (the file rsync copies).",
+    required=True,
+    help="Path to the VM's base disk image (the file rsync copies).",
 )
 @click.option(
     "--overlay-file",
-    default=DEFAULT_OVERLAY,
-    show_default=True,
-    help="Path for the transient qcow2 overlay created during a dump.",
+    default=None,
+    help=(
+        "Path for the transient qcow2 overlay created during a dump "
+        "(default: a dotfile sibling of --base-image)."
+    ),
 )
 @click.pass_context
 def main(
     ctx: click.Context,
     qmp_socket: str,
     base_image: str,
-    overlay_file: str,
+    overlay_file: str | None,
 ) -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
         stream=sys.stderr,
     )
+    if overlay_file is None:
+        overlay_file = _default_overlay_for(base_image)
     ctx.obj = _Ctx(qmp_socket, base_image, overlay_file)
 
 
@@ -139,22 +150,65 @@ def pre_dump(ctx: _Ctx) -> None:
                     "VM is not running; refusing to snapshot. If the VM is "
                     "intentionally down, back up the base image directly."
                 )
-            device = snapshot.create_overlay(
-                client,
-                base_image=ctx.base_image,
-                overlay_file=ctx.overlay_file,
-            )
-            logger.info(
-                "overlay %s active on %s; base %s is now quiescent",
-                device.active_file,
-                device.device,
-                ctx.base_image,
-            )
+            _create_overlay_or_rollback(ctx, client)
     except (qmp.QMPError, snapshot.SnapshotError) as ex:
         _die(str(ex))
 
     # Only on full success do we print the rsync source path on stdout.
     click.echo(str(source))
+
+
+def _create_overlay_or_rollback(ctx: "_Ctx", client: qmp.QMPClient) -> None:
+    """Create the overlay, and on ANY failure afterwards roll it back.
+
+    The backups runner does NOT run the post-dump hook when the pre-dump hook
+    exits non-zero (spec §2.5.1, core's job.py `_run`), so a half-created
+    overlay would dangle forever — live guest writes silently diverting off
+    the base. Therefore pre-dump must undo its own overlay on every failure
+    path: if anything after the snapshot raises, commit the overlay back into
+    the base (idempotent; a no-op if the snapshot never took) and remove the
+    overlay file before propagating the error.
+    """
+    try:
+        device = snapshot.create_overlay(
+            client,
+            base_image=ctx.base_image,
+            overlay_file=ctx.overlay_file,
+        )
+        logger.info(
+            "overlay %s active on %s; base %s is now quiescent",
+            device.active_file,
+            device.device,
+            ctx.base_image,
+        )
+    except (qmp.QMPError, snapshot.SnapshotError) as ex:
+        # create_overlay may fail either before issuing the snapshot (nothing
+        # to roll back) or after (an overlay is now live). commit_overlay
+        # no-ops when the device is already on the base, so calling it here is
+        # safe in both cases and tears down a partial overlay.
+        _rollback_overlay(ctx, client, reason=str(ex))
+        raise
+
+
+def _rollback_overlay(
+    ctx: "_Ctx",
+    client: qmp.QMPClient,
+    *,
+    reason: str,
+) -> None:
+    logger.error("pre-dump failed (%s); rolling back any overlay", reason)
+    try:
+        snapshot.commit_overlay(client, base_image=ctx.base_image)
+    except (qmp.QMPError, snapshot.SnapshotError) as rollback_ex:
+        # The rollback itself failed: an overlay is dangling and live writes
+        # are diverting off the base. This is the worst case; surface it as
+        # loudly as possible (it is layered on top of the original failure).
+        _die(
+            "pre-dump failed and the overlay could NOT be rolled back "
+            f"({rollback_ex}); the VM is running on a dangling overlay and "
+            "must be inspected immediately. Original failure: " + reason
+        )
+    _remove_overlay_file(ctx.overlay_file)
 
 
 @main.command("post-dump")
