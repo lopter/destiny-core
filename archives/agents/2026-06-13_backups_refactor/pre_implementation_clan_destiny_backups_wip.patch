@@ -1,0 +1,202 @@
+diff --git i/library/nix/nixosModules/backups.nix w/library/nix/nixosModules/backups.nix
+index d8539b0..c86f833 100644
+--- i/library/nix/nixosModules/backups.nix
++++ w/library/nix/nixosModules/backups.nix
+@@ -117,100 +117,103 @@ in
+       isB2Job = details: details.type == "restic-b2";
+       hasB2Jobs = builtins.any isB2Job (builtins.attrValues localJobsByName);
+     in
+-    # TODO: always write the config and then merge that with the conditional
+-      # creation of the systemd stuff
+-    lib.mkIf (builtins.length (builtins.attrNames localJobsByName) > 0) {
+-      clan.core.vars.generators.clan-destiny-backups =
+-        let
+-          mkJobSecrets =
+-            jobName: details:
+-            lib.optionalAttrs (isB2Job details) {
+-              prompts."${jobName}-password".persist = true;
+-            };
+-          jobSecrets = lib.pipe localJobsByName [
+-            (builtins.mapAttrs mkJobSecrets)
+-            builtins.attrValues
+-            (builtins.filter (details: details != { }))
+-          ];
+-          resticDetails = lib.optionalAttrs hasB2Jobs {
+-            prompts."restic-b2-key-id" = {
+-              persist = true;
+-              description = "Key ID to access the B2 api";
+-            };
+-            prompts."restic-b2-application-key" = {
+-              persist = true;
+-              description = "Application key to access the B2 api";
+-            };
+-          };
+-        in
+-          builtins.foldl' lib.recursiveUpdate { } (jobSecrets ++ [ resticDetails ]);
+-      environment.etc."clan-destiny-backups.json".source = pkgs.writeTextFile {
+-        name = "clan-destiny-backups.json";
+-        text =
+-          let
+-            hydrateWithVarsPaths =
+-              jobName: details:
+-                details // (lib.optionalAttrs (isB2Job details) {
+-                  passwordPath = vars.files."${jobName}-password".path;
+-                });
+-            jobsWithSecrets = builtins.mapAttrs hydrateWithVarsPaths localJobsByName;
+-            jobsByName = cfg.jobsByName // jobsWithSecrets;
+-            resticDetails = lib.optionalAttrs hasB2Jobs {
+-              restic.cacheDir = cfg.restic.cacheDir;
+-              restic.b2.bucket = cfg.restic.b2.bucket;
+-              restic.b2.keyIdPath = vars.files."restic-b2-key-id".path;
+-              restic.b2.applicationKeyPath = vars.files."restic-b2-application-key".path;
+-            };
+-          in
+-            builtins.toJSON ({ inherit jobsByName; } // resticDetails);
+-        checkPhase = ''
+-          ${destiny-core'.backups}/bin/clan-destiny-backups \
+-            --config-path "$out" \
+-            validate-config \
+-            --fqdn ${lib.escapeShellArg fqdn} \
+-            --ignore-missing-paths
+-        '';
+-      };
+-      environment.systemPackages = [ destiny-core'.backups ];
+-      systemd.tmpfiles.rules = [
+-        "d ${cfg.restic.cacheDir} 0700 root root - -"
+-      ];
+-      systemd.timers."clan-destiny-backups" = {
+-        description = "Start clan-destiny-backups.service regularly";
+-        wantedBy = [ "timers.target" ];
+-        timerConfig = {
+-          OnActiveSec = "12h";
+-          OnUnitActiveSec = "1d";
+-          Unit = "clan-destiny-backups.service";
+-        };
+-      };
+-      systemd.services."clan-destiny-backups" = {
+-        description = "Run local backup jobs defined in the config.";
+-        path = [ destiny-core'.backups ];
+-        onFailure = [ "clan-destiny-backups-notify-fail.service" ];
+-        serviceConfig = {
+-          Type = "oneshot";
+-          ExecStart = "${destiny-core'.backups}/bin/clan-destiny-backups dump run";
+-          Nice = 10;
+-          IOSchedulingPriority = 7;
+-        };
+-      };
+-      systemd.services."clan-destiny-backups-notify-fail" = {
+-        description = "Send an email to root when the backups fail to run.";
+-        path = with pkgs; [ mailutils ];
+-        serviceConfig = {
+-          Type = "oneshot";
+-          ExecStart = pkgs.writeShellScript "clan-destiny-backups-notify-fail" ''
+-            mail -s 'clan-destiny-backups-dump failed to run on ${hostName}' root <<EOF
+-            systemctl status clan-destiny-backups.service:
+-
+-            $(systemctl status clan-destiny-backups.service)
+-
+-            -- 
+-            clan-destiny-backups-notify-fail running on ${hostName}
+-            EOF
++    lib.mkMerge [
++      {
++        environment.etc."clan-destiny-backups.json".source = pkgs.writeTextFile {
++          name = "clan-destiny-backups.json";
++          text =
++            let
++              hydrateWithVarsPaths =
++                jobName: details:
++                  details // (lib.optionalAttrs (isB2Job details) {
++                    passwordPath = vars.files."${jobName}-password".path;
++                  });
++              jobsWithSecrets = builtins.mapAttrs hydrateWithVarsPaths localJobsByName;
++              jobsByName = cfg.jobsByName // jobsWithSecrets;
++              resticDetails = lib.optionalAttrs hasB2Jobs {
++                restic.cacheDir = cfg.restic.cacheDir;
++                restic.b2.bucket = cfg.restic.b2.bucket;
++                restic.b2.keyIdPath = vars.files."restic-b2-key-id".path;
++                restic.b2.applicationKeyPath = vars.files."restic-b2-application-key".path;
++              };
++            in
++              builtins.toJSON ({ inherit jobsByName; } // resticDetails);
++          checkPhase = ''
++            ${destiny-core'.backups}/bin/clan-destiny-backups \
++              --config-path "$out" \
++              validate-config \
++              --fqdn ${lib.escapeShellArg fqdn} \
++              --ignore-missing-paths
+           '';
+         };
+-      };
+-    };
++        environment.systemPackages = [ destiny-core'.backups ];
++        systemd.tmpfiles.rules = [
++          "d ${cfg.restic.cacheDir} 0700 root root - -"
++        ];
++      }
++
++      (lib.mkIf (builtins.length (builtins.attrNames localJobsByName) > 0) {
++        clan.core.vars.generators.clan-destiny-backups =
++          let
++            mkJobSecrets =
++              jobName: details:
++              lib.optionalAttrs (isB2Job details) {
++                prompts."${jobName}-password".persist = true;
++              };
++            jobSecrets = lib.pipe localJobsByName [
++              (builtins.mapAttrs mkJobSecrets)
++              builtins.attrValues
++              (builtins.filter (details: details != { }))
++            ];
++            resticDetails = lib.optionalAttrs hasB2Jobs {
++              prompts."restic-b2-key-id" = {
++                persist = true;
++                description = "Key ID to access the B2 api";
++              };
++              prompts."restic-b2-application-key" = {
++                persist = true;
++                description = "Application key to access the B2 api";
++              };
++            };
++          in
++            builtins.foldl' lib.recursiveUpdate { } (jobSecrets ++ [ resticDetails ]);
++        systemd.timers."clan-destiny-backups" = {
++          description = "Start clan-destiny-backups.service regularly";
++          wantedBy = [ "timers.target" ];
++          timerConfig = {
++            OnActiveSec = "12h";
++            OnUnitActiveSec = "1d";
++            Unit = "clan-destiny-backups.service";
++          };
++        };
++        systemd.services."clan-destiny-backups" = {
++          description = "Run local backup jobs defined in the config.";
++          path = [ destiny-core'.backups ];
++          onFailure = [ "clan-destiny-backups-notify-fail.service" ];
++          serviceConfig = {
++            Type = "oneshot";
++            ExecStart = "${destiny-core'.backups}/bin/clan-destiny-backups dump run";
++            Nice = 10;
++            IOSchedulingPriority = 7;
++          };
++        };
++        systemd.services."clan-destiny-backups-notify-fail" = {
++          description = "Send an email to root when the backups fail to run.";
++          path = with pkgs; [ mailutils ];
++          serviceConfig = {
++            Type = "oneshot";
++            ExecStart = pkgs.writeShellScript "clan-destiny-backups-notify-fail" ''
++              mail -s 'clan-destiny-backups-dump failed to run on ${hostName}' root <<EOF
++              systemctl status clan-destiny-backups.service:
++
++              $(systemctl status clan-destiny-backups.service)
++
++              -- 
++              clan-destiny-backups-notify-fail running on ${hostName}
++              EOF
++            '';
++          };
++        };
++      })
++    ];
+ }

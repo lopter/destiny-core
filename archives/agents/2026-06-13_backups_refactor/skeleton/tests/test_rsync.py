@@ -1,0 +1,96 @@
+"""Pure unit tests for rsync.py (spec §7.5). No fixtures, no doubles, no I/O.
+
+These are fully runnable as-is once rsync.py exists; they pin the §3.5 matrix,
+the request marker round-trip, and the default-deny validator (§3.7).
+"""
+
+import base64
+
+import pytest
+
+from clan_destiny.backups import rsync
+from clan_destiny.backups.config import BackupAction, BackupDirection
+
+DUMP, RESTORE = BackupAction.DUMP, BackupAction.RESTORE
+PUSH, PULL = BackupDirection.PUSH, BackupDirection.PULL
+MATRIX = [(DUMP, PUSH), (DUMP, PULL), (RESTORE, PUSH), (RESTORE, PULL)]
+
+# A representative, build-/negotiation-dependent server short-option cluster.
+SHORT = "-logDtpAXrSe.iLsfCIvu"
+
+
+@pytest.mark.parametrize("action,direction,expected", [
+    (DUMP, PUSH, False),
+    (DUMP, PULL, True),
+    (RESTORE, PUSH, True),
+    (RESTORE, PULL, False),
+])
+def test_server_has_sender_matrix(action, direction, expected):
+    assert rsync.server_has_sender(action, direction) is expected
+
+
+@pytest.mark.parametrize("action,direction", MATRIX)
+def test_request_marker_roundtrip(action, direction):
+    marker = rsync.encode_request("job-1", action)
+    assert marker.startswith(rsync.REQUEST_PREFIX)
+    name, act = rsync.decode_request(marker)
+    assert name == "job-1"
+    assert act == action.value
+
+
+@pytest.mark.parametrize("marker", [
+    "clan-destiny-backups-request",                                   # no prefix colon
+    "wrong-prefix:" + base64.urlsafe_b64encode(b"{}").decode(),       # wrong prefix
+    rsync.REQUEST_PREFIX + "!!!not-base64!!!",                        # bad base64
+    rsync.REQUEST_PREFIX + base64.urlsafe_b64encode(b'{"jobName":"x"}').decode(),            # no action
+    rsync.REQUEST_PREFIX + base64.urlsafe_b64encode(b'{"jobName":"x","action":"frob"}').decode(),  # bad action
+])
+def test_decode_request_rejects_tampering(marker):
+    with pytest.raises(ValueError):
+        rsync.decode_request(marker)
+
+
+def _server_argv(*, sender: bool, path: str, extra: list[str] | None = None) -> list[str]:
+    head = ["--server"] + (["--sender"] if sender else [])
+    return head + [SHORT] + (extra or []) + [".", path]
+
+
+@pytest.mark.parametrize("action,direction", MATRIX)
+def test_validate_accepts_each_matrix_cell(action, direction):
+    argv = _server_argv(sender=rsync.server_has_sender(action, direction), path="/d")
+    out = rsync.validate_server_command(argv, action=action, direction=direction, remote_path="/d")
+    assert out[0] == "rsync"
+    assert out[-2:] == [".", "/d"]
+
+
+def test_validate_rejects_wrong_sender_direction():
+    # push-dump: server is the receiver, so --sender must be absent.
+    with pytest.raises(rsync.RsyncValidationError):
+        rsync.validate_server_command(_server_argv(sender=True, path="/d"),
+                                      action=DUMP, direction=PUSH, remote_path="/d")
+
+
+def test_validate_rejects_path_outside_job():
+    with pytest.raises(rsync.RsyncValidationError):
+        rsync.validate_server_command(_server_argv(sender=False, path="/etc/shadow"),
+                                      action=DUMP, direction=PUSH, remote_path="/d")
+
+
+@pytest.mark.parametrize("bad", [
+    "--rsync-path=/x", "--files-from=/x", "--log-file=/x", "--link-dest=/x",
+    "--temp-dir=/x", "--config=/x", "--bwlimit=abc", "--foo", "-e",
+])
+def test_validate_rejects_dangerous_or_unknown_options(bad):
+    argv = _server_argv(sender=False, path="/d", extra=[bad])
+    with pytest.raises(rsync.RsyncValidationError):
+        rsync.validate_server_command(argv, action=DUMP, direction=PUSH, remote_path="/d")
+
+
+@pytest.mark.parametrize("ok", [
+    "--numeric-ids", "--new-compress", "--delete", "--sparse",
+    "--bwlimit=1000", "--compress-level=3",
+])
+def test_validate_accepts_allowlisted_tuning(ok):
+    argv = _server_argv(sender=False, path="/d", extra=[ok])
+    out = rsync.validate_server_command(argv, action=DUMP, direction=PUSH, remote_path="/d")
+    assert ok in out
