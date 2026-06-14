@@ -6,6 +6,8 @@ whenever the host is an rsync client OR server (§1.6); restic required for
 local B2 jobs.
 """
 
+import json
+
 import pydantic
 import pytest
 
@@ -47,6 +49,40 @@ def test_hooks_allowed_on_push() -> None:
         pre_dump_command="/nix/store/x/bin/pre",
     )
     assert job.pre_dump_command == "/nix/store/x/bin/pre"
+
+
+def test_remote_endpoint_defaults_none() -> None:
+    job = _rsync_job(local_host=FQDN, remote_host="peer.kalessin.fr")
+    assert job.remote_endpoint is None
+
+
+def test_remote_endpoint_camel_case_roundtrip() -> None:
+    # The NixOS module emits the camelCase key `remoteEndpoint`; the model
+    # reads it via its alias. Use model_validate_json (the model is
+    # strict=True, so JSON parsing — not dict validation — performs the
+    # str->enum/Path coercion the module's JSON relies on).
+    job = config.BackupJob.model_validate_json(
+        json.dumps(
+            {
+                "type": "rsync",
+                "direction": "push",
+                "localHost": FQDN,
+                "localPath": "/srv/data",
+                "remoteHost": "peer.kalessin.fr",
+                "remotePath": "/backups/data",
+                "remoteEndpoint": "[2001:db8::1]",
+            }
+        )
+    )
+    assert job.remote_endpoint == "[2001:db8::1]"
+    # model_dump_json defaults to field (snake_case) names, like the other
+    # fields, and populate_by_name lets it round-trip straight back in.
+    dumped = job.model_dump_json()
+    assert '"remote_endpoint":"[2001:db8::1]"' in dumped
+    assert (
+        config.BackupJob.model_validate_json(dumped).remote_endpoint
+        == "[2001:db8::1]"
+    )
 
 
 def test_hooks_rejected_on_pull() -> None:

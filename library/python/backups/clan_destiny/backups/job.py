@@ -319,6 +319,9 @@ class RsyncBackupJob(BackupJob):
         assert job.remote_host is not None and job.remote_path is not None
         self.remote_host = job.remote_host
         self.remote_path = job.remote_path
+        # The SSH connection target (None => dial remote_host); the identity
+        # stays remote_host. See docs/spec-addendum-remote-endpoint.md.
+        self.remote_endpoint = job.remote_endpoint
         self.direction = job.direction
         self._ssh = ssh_config
         self.ssh_ca = ssh_ca.Client(ssh_config)
@@ -352,7 +355,12 @@ class RsyncBackupJob(BackupJob):
         configured = self._job.local_path
         if configured.endswith("/") and local_str == configured.rstrip("/"):
             local_str += "/"
-        commander = RsyncCommands(self.remote_host, local_str, self.remote_path)
+        commander = RsyncCommands(
+            self.remote_host,
+            local_str,
+            self.remote_path,
+            remote_endpoint=self.remote_endpoint,
+        )
         cert_id = f"{socket.gethostname()}-{action.value}-{self.name}"
         with (
             self.ssh_ca.issue_cert(cert_id) as certificate,
@@ -395,7 +403,10 @@ class RsyncBackupJob(BackupJob):
         self_bin: str,
     ) -> str:
         commander = RsyncCommands(
-            self.remote_host, str(self._job.local_path), self.remote_path
+            self.remote_host,
+            str(self._job.local_path),
+            self.remote_path,
+            remote_endpoint=self.remote_endpoint,
         )
         # mirror_copy shlex.quotes every identity file, which would render a
         # literal '$CERT' the shell cannot expand. Pass a metachar-free

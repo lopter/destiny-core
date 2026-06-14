@@ -69,11 +69,16 @@ class RsyncCommands:
         local_path: str,
         remote_path: str,
         remote_port: int | None = None,
+        remote_endpoint: str | None = None,
     ) -> None:
         self.remote_host = remote_host
         self.local_path = local_path
         self.remote_path = remote_path
         self.remote_port = remote_port
+        # The SSH connection target; falls back to remote_host (the
+        # identity) when unset, so endpoint=None is byte-identical to the
+        # prior behaviour. See docs/spec-addendum-remote-endpoint.md.
+        self.remote_endpoint = remote_endpoint
 
     def _make_base(
         self,
@@ -110,8 +115,11 @@ class RsyncCommands:
         direction: config.BackupDirection,
     ) -> tuple[str, str]:
         # Realise the §3.5 data-flow column. server_has_sender == True means
-        # data flows remote->local, so src=remote and dst=local.
-        remote = f"{self.remote_host}:{self.remote_path}"
+        # data flows remote->local, so src=remote and dst=local. ssh dials
+        # the endpoint when set, else the identity (remote_host); the
+        # identity itself is unchanged — only the connection target moves.
+        endpoint = self.remote_endpoint or self.remote_host
+        remote = f"{endpoint}:{self.remote_path}"
         local = str(self.local_path)
         if server_has_sender(action, direction):
             return (remote, local)

@@ -8,6 +8,8 @@ import base64
 
 import pytest
 
+from pathlib import Path
+
 from clan_destiny.backups import rsync
 from clan_destiny.backups.config import BackupAction, BackupDirection
 
@@ -152,3 +154,70 @@ def test_validate_accepts_allowlisted_tuning(ok: str) -> None:
         argv, action=DUMP, direction=PUSH, remote_path="/d"
     )
     assert ok in out
+
+
+# --- remote_endpoint: SSH target decoupled from identity --------------------
+# (addendum: docs/spec-addendum-remote-endpoint.md)
+
+ID = Path("/k/host")
+CERT = Path("/k/cert")
+
+
+def _remote_token(argv: tuple[str, ...]) -> str:
+    # The single `host:path` token (the only token containing a ':' that is
+    # not an --rsh/option value); it is the last positional for a push.
+    return next(tok for tok in argv if ":" in tok and not tok.startswith("--"))
+
+
+def test_mirror_copy_dials_remote_host_when_no_endpoint() -> None:
+    cmd = rsync.RsyncCommands("peer", "/srv/data", "/backups/data")
+    argv = cmd.mirror_copy(DUMP, PUSH, ID, CERT, job_name="j")
+    assert _remote_token(argv) == "peer:/backups/data"
+
+
+def test_mirror_copy_dials_endpoint_when_set() -> None:
+    cmd = rsync.RsyncCommands(
+        "peer",
+        "/srv/data",
+        "/backups/data",
+        remote_endpoint="[2001:db8::1]",
+    )
+    argv = cmd.mirror_copy(DUMP, PUSH, ID, CERT, job_name="j")
+    # ssh dials the endpoint, not the identity.
+    assert _remote_token(argv) == "[2001:db8::1]:/backups/data"
+    assert "peer:" not in " ".join(argv)
+
+
+def test_endpoint_does_not_change_identity_marker() -> None:
+    # The request marker (the sshd-agent authz identity) is derived from the
+    # job name, never the connection target, so it is identical with or
+    # without an endpoint.
+    base = rsync.RsyncCommands("peer", "/srv/data", "/backups/data")
+    routed = rsync.RsyncCommands(
+        "peer",
+        "/srv/data",
+        "/backups/data",
+        remote_endpoint="[2001:db8::1]",
+    )
+    marker = "--rsync-path=" + rsync.encode_request("j", DUMP)
+    a = base.mirror_copy(DUMP, PUSH, ID, CERT, job_name="j")
+    b = routed.mirror_copy(DUMP, PUSH, ID, CERT, job_name="j")
+    assert marker in a and marker in b
+
+
+@pytest.mark.parametrize("action,direction", MATRIX)
+def test_endpoint_none_is_byte_identical(
+    action: BackupAction,
+    direction: BackupDirection,
+) -> None:
+    # endpoint=None (and the endpoint kwarg omitted entirely) must produce
+    # the exact same argv the prior code did — across the full matrix.
+    omitted = rsync.RsyncCommands("peer", "/srv/data", "/backups/data")
+    explicit_none = rsync.RsyncCommands(
+        "peer", "/srv/data", "/backups/data", remote_endpoint=None
+    )
+    a = omitted.mirror_copy(action, direction, ID, CERT, job_name="j")
+    b = explicit_none.mirror_copy(action, direction, ID, CERT, job_name="j")
+    assert a == b
+    # And the remote token still names the identity host.
+    assert "peer:/backups/data" == _remote_token(a)
