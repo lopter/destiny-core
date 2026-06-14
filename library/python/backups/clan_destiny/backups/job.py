@@ -320,7 +320,7 @@ class RsyncBackupJob(BackupJob):
         self.remote_host = job.remote_host
         self.remote_path = job.remote_path
         # The SSH connection target (None => dial remote_host); the identity
-        # stays remote_host. See docs/spec-addendum-remote-endpoint.md.
+        # stays remote_host. See spec-addendum-remote-endpoint.md.
         self.remote_endpoint = job.remote_endpoint
         self.direction = job.direction
         self._ssh = ssh_config

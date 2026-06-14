@@ -157,7 +157,7 @@ def test_validate_accepts_allowlisted_tuning(ok: str) -> None:
 
 
 # --- remote_endpoint: SSH target decoupled from identity --------------------
-# (addendum: docs/spec-addendum-remote-endpoint.md)
+# (addendum: spec-addendum-remote-endpoint.md)
 
 ID = Path("/k/host")
 CERT = Path("/k/cert")

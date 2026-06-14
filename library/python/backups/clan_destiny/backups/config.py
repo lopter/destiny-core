@@ -128,8 +128,8 @@ class BackupJob(BaseModel):
     local_path: AbsolutePath
     remote_host: str | None = None
     remote_path: AbsolutePath | None = None
-    # The SSH connection target, decoupled from the identity (addendum:
-    # docs/spec-addendum-remote-endpoint.md). When None, the connection
+    # The SSH connection target, decoupled from the identity (see the
+    # addendum spec-addendum-remote-endpoint.md). When None, the connection
     # dials `remote_host`; when set, ssh connects to this host instead while
     # `remote_host` stays the authenticated identity used by the request
     # marker / sshd-agent authz. Only meaningful for rsync jobs; ignored for

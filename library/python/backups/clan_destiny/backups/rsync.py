@@ -77,7 +77,7 @@ class RsyncCommands:
         self.remote_port = remote_port
         # The SSH connection target; falls back to remote_host (the
         # identity) when unset, so endpoint=None is byte-identical to the
-        # prior behaviour. See docs/spec-addendum-remote-endpoint.md.
+        # prior behaviour. See spec-addendum-remote-endpoint.md.
         self.remote_endpoint = remote_endpoint
 
     def _make_base(

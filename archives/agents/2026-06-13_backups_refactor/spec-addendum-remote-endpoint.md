@@ -3,8 +3,8 @@
 A user-approved enhancement to the 2026-06-13 backups refactor, added while
 wiring the first real rsync job (the etke-cc QEMU VM push, jellicent →
 ashpool). It does not change the §0.2 trust model; it separates one conflated
-concept. The authoritative v1 spec and `docs/backups-refactor-vs-spec.md` are
-unchanged — this file records the delta.
+concept. The authoritative v1 spec and `backups-refactor-vs-spec.md`
+(alongside this file) are unchanged — this file records the delta.
 
 ## The problem
 
