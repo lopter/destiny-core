@@ -130,17 +130,16 @@ def main(
 @click.pass_obj
 def pre_dump(ctx: _Ctx) -> None:
     """Snapshot the live VM and print the base image path for rsync."""
-    env = _load_env_or_die("dump")
+    _load_env_or_die("dump")
     base = Path(ctx.base_image)
-    # The path we are about to print must satisfy the runner's containment
-    # rule (§2.5.1): the base image is under localPath, so this passes; we
-    # check it here to fail loud locally if the config is ever inconsistent.
-    try:
-        source = hookenv.check_containment(
-            base, local_path=env.local_path, tmp_dir=env.tmp_dir
-        )
-    except hookenv.HookEnvError as ex:
-        _die(str(ex))
+    # We back up the base image in place: it lives under the job's localPath
+    # (where it must, to satisfy the runner's path rule), and keeping it there
+    # also avoids copying a large image across filesystems into TMP_DIR. The
+    # runner is the authority on whether the printed path is acceptable; the
+    # hook just sanity-checks that the base image actually exists before
+    # snapshotting it.
+    if not base.is_file():
+        _die(f"base image {base} does not exist or is not a file")
 
     # NB: a pre-existing overlay file is removed only inside create_overlay,
     # AFTER QMP confirms the device is on the base — never here. Unlinking it
@@ -159,7 +158,7 @@ def pre_dump(ctx: _Ctx) -> None:
         _die(str(ex))
 
     # Only on full success do we print the rsync source path on stdout.
-    click.echo(str(source))
+    click.echo(str(base))
 
 
 def _create_overlay_or_rollback(ctx: "_Ctx", client: qmp.QMPClient) -> None:
@@ -242,14 +241,11 @@ def post_dump(ctx: _Ctx) -> None:
 @click.pass_obj
 def pre_restore(ctx: _Ctx) -> None:
     """Guard the VM is stopped, then print the base image restore target."""
-    env = _load_env_or_die("restore")
+    _load_env_or_die("restore")
     base = Path(ctx.base_image)
-    try:
-        target = hookenv.check_containment(
-            base, local_path=env.local_path, tmp_dir=env.tmp_dir
-        )
-    except hookenv.HookEnvError as ex:
-        _die(str(ex))
+    # The restore target is the base image in place (under localPath). Unlike
+    # dump, we do NOT require it to exist: a restore may be re-creating it on a
+    # wiped disk. The real guard here is that the VM must be stopped.
 
     # Restoring into a live disk would corrupt it. If the QMP socket exists and
     # the VM is running, refuse. If the socket is absent, the VM is down (its
@@ -265,7 +261,7 @@ def pre_restore(ctx: _Ctx) -> None:
         except qmp.QMPError as ex:
             _die(f"could not verify the VM is stopped: {ex}")
 
-    click.echo(str(target))
+    click.echo(str(base))
 
 
 @main.command("post-restore")

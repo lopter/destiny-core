@@ -75,7 +75,21 @@ def test_pre_dump_happy_path_prints_base(
     )
     res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path, "dump"))
     assert res.exit_code == 0
-    assert res.stdout.strip() == str(base.resolve())
+    assert res.stdout.strip() == str(base)
+
+
+def test_pre_dump_missing_base_image_fails_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The base image does not exist -> refuse before any QMP work, no stdout.
+    missing = tmp_path / "data" / "absent.raw"
+    # _env still creates data/disk.raw, but we point --base-image elsewhere.
+    args = ["--qmp-socket", "/unused.sock", "--base-image", str(missing)]
+    res = _run(args + ["pre-dump"], _env(tmp_path, "dump"))
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert "does not exist" in res.stderr
 
 
 def test_pre_dump_snapshot_error_rolls_back_and_no_stdout(
