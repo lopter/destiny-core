@@ -8,6 +8,9 @@ setuptools.setup(
     author_email="louis@opter.org",
     packages=setuptools.find_namespace_packages(),
     include_package_data=True,
+    package_data={
+        "toolbelt.vault_policies": ["*.hcl"],
+    },
     entry_points={
         "console_scripts": [
             "clan-destiny = toolbelt:main",

@@ -39,6 +39,8 @@
 
           inputs'.clan-core.packages.clan-cli
 
+          openssh # ssh-keygen, used by `backups init-ca`
+
           pass
         ];
 

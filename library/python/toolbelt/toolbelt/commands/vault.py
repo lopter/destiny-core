@@ -1,4 +1,5 @@
 import click
+import contextlib
 import functools
 import json
 import logging
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from importlib import resources
 from pathlib import Path
 from typing import Any, Optional
 
@@ -63,17 +65,17 @@ setting.
 @utils.clan.ensure_root_directory
 def rotate_ca_cert(
     common_name: str,
-    country: str|None,
-    location: str|None,
-    organization: str|None,
-    state: str|None,
-    organizational_unit: str|None,
+    country: str | None,
+    location: str | None,
+    organization: str | None,
+    state: str | None,
+    organizational_unit: str | None,
     expiry: str,
     algo: str,
     machine: str,
     pass_dir: str,
 ) -> None:
-    def clean_attrs(d: dict[str, str|None]) -> dict[str, str]:
+    def clean_attrs(d: dict[str, str | None]) -> dict[str, str]:
         return {k: v for k, v in d.items() if v is not None}
 
     csr: dict[str, Any] = {
@@ -110,7 +112,7 @@ def rotate_ca_cert(
     name = "tls_ca_key"
     dest = os.path.join(pass_dir, name)
     logging.info(f"Saving TLS CA key in pass with name {dest}")
-    utils.utils.pass_store.set(dest, ca["key"])
+    utils.pass_store.set(dest, ca["key"])
 
     logging.info(
         "Successfully rotated Vault CA Cert, "
@@ -340,7 +342,7 @@ def _unseal(unseal_key: str) -> None:
     vault.wait()
     vault.close()
     if vault.exitstatus != 0:
-        logging.error(f"vault operator unseal failed with " f"status {vault.status}")
+        logging.error(f"vault operator unseal failed with status {vault.status}")
         sys.exit(1)
 
 
@@ -357,8 +359,10 @@ The following clan vars will be set for the given machine and var generator:
 @click.option(
     "--vault-policy-path",
     help=(
-        "Path to the Vault policy for this role defaults to "
-        "../destiny-config/library/vault-policies/<ROLE>.hcl"
+        "Path to the Vault policy for this role. Defaults to the packaged "
+        "toolbelt/vault_policies/<ROLE>.hcl (resolved via "
+        "importlib.resources). The policy NAME is the file stem, so it may "
+        "differ from the AppRole name."
     ),
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
 )
@@ -390,16 +394,6 @@ def rotate_approle(
     machine: str,
     vars_generator: str,
 ) -> None:
-    # It would be nice if we could take the policies as some kind of dependency
-    # for this script, like you would do with a filegroup in Bazel.
-    if vault_policy_path is None:
-        vault_policy_path = Path(
-            "../destiny-config/library/vault-policies", f"{role}.hcl"
-        )
-        if not vault_policy_path.is_file():
-            logging.error(f"Could not find vault policy file at {vault_policy_path}")
-            sys.exit(1)
-
     vault_env = os.environ.copy()
     vault_env["BAO_TOKEN"] = utils.pass_store.show(vault_root_token_pass_name)
     vault_call = functools.partial(
@@ -409,54 +403,75 @@ def rotate_approle(
         encoding="utf-8",
     )
 
-    vault_policy_name = role
     vault_approle_path = f"auth/approle/role/{role}"
 
-    auth_methods = json.loads(
+    # Resolve the policy file. By default it ships with this package as
+    # <role>.hcl under toolbelt.vault_policies and is materialised to a real
+    # path via importlib.resources for the duration of the `bao` call (§6.5).
+    # An explicit --vault-policy-path overrides it (used by `backups init-ca`
+    # for ssh-backups-signer). The policy NAME is the file stem, decoupled
+    # from the AppRole name so e.g. role `backups` can carry policy
+    # `ssh-backups-signer` (§6.4).
+    with contextlib.ExitStack() as stack:
+        if vault_policy_path is None:
+            ref = resources.files("toolbelt.vault_policies") / f"{role}.hcl"
+            policy_path = stack.enter_context(resources.as_file(ref))
+            if not policy_path.is_file():
+                logging.error(
+                    f"Could not find packaged vault policy for role {role} "
+                    f"(expected toolbelt/vault_policies/{role}.hcl)"
+                )
+                sys.exit(1)
+        else:
+            policy_path = vault_policy_path
+
+        vault_policy_name = policy_path.stem
+
+        auth_methods = json.loads(
+            vault_call(
+                ["bao", "auth", "list", "-format=json"],
+                capture_output=True,
+            ).stdout
+        )
+        if "approle/" not in auth_methods:
+            logging.info("Enabling the approle auth method at approle/")
+            vault_call(["bao", "auth", "enable", "approle"])
+
+        logging.info(f"Making vault calls to create AppRole {role}")
+
         vault_call(
-            ["bao", "auth", "list", "-format=json"],
-            capture_output=True,
-        ).stdout
-    )
-    if "approle/" not in auth_methods:
-        logging.info("Enabling the approle auth method at approle/")
-        vault_call(["bao", "auth", "enable", "approle"])
+            [
+                "bao",
+                "write",
+                vault_approle_path,
+                f"token_policies={vault_policy_name}",
+                "token_ttl=1h",
+                "token_max_ttl=4h",
+            ]
+        )
 
-    logging.info(f"Making vault calls to create AppRole {role}")
+        cmd = ["bao", "read", "-format=json", f"{vault_approle_path}/role-id"]
+        create_role_id = vault_call(cmd, capture_output=True)
+        role_id = json.loads(create_role_id.stdout)["data"]["role_id"]
 
-    vault_call(
-        [
+        cmd = [
             "bao",
             "write",
-            vault_approle_path,
-            f"token_policies={vault_policy_name}",
-            "token_ttl=1h",
-            "token_max_ttl=4h",
+            "-force",
+            "-format=json",
+            f"{vault_approle_path}/secret-id",
         ]
-    )
+        create_secret_id = vault_call(cmd, capture_output=True)
+        secret_id = json.loads(create_secret_id.stdout)["data"]["secret_id"]
 
-    cmd = ["bao", "read", "-format=json", f"{vault_approle_path}/role-id"]
-    create_role_id = vault_call(cmd, capture_output=True)
-    role_id = json.loads(create_role_id.stdout)["data"]["role_id"]
+        vars = {
+            f"{vars_generator}/vaultRoleId": role_id,
+            f"{vars_generator}/vaultSecretId": secret_id,
+        }
+        utils.clan.vars_set(machine, vars)
 
-    cmd = [
-        "bao",
-        "write",
-        "-force",
-        "-format=json",
-        f"{vault_approle_path}/secret-id",
-    ]
-    create_secret_id = vault_call(cmd, capture_output=True)
-    secret_id = json.loads(create_secret_id.stdout)["data"]["secret_id"]
-
-    vars = {
-        f"{vars_generator}/vaultRoleId": role_id,
-        f"{vars_generator}/vaultSecretId": secret_id,
-    }
-    utils.clan.vars_set(machine, vars)
-
-    logging.info(f"Calling vault policy to create policy {vault_policy_name}")
-    cmd = ["bao", "policy", "write", vault_policy_name, str(vault_policy_path)]
-    vault_call(cmd)
+        logging.info(f"Calling vault policy to create policy {vault_policy_name}")
+        cmd = ["bao", "policy", "write", vault_policy_name, str(policy_path)]
+        vault_call(cmd)
 
     logging.info("All done")
