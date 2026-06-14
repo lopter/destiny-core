@@ -1,12 +1,12 @@
 import contextlib
-import hvac
+import hvac  # type: ignore[import-untyped]
+import os
 import requests
-import shlex
 import tempfile
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import override
+from typing import Any, override
 
 from clan_destiny.backups import config
 
@@ -14,6 +14,15 @@ __all__ = (
     "Client",
     "Error",
 )
+
+
+# Where ephemeral certificate material is written. Defaults to /run (tmpfs):
+# keeping secrets off persistent storage is the point of the placement noted
+# in the design (spec §4.3). Overridable via CLAN_DESTINY_BACKUPS_RUNDIR only
+# so the test suite can target a tmpfs it can write to as a non-root user;
+# production never sets it and gets /run.
+def _run_dir() -> str:
+    return os.environ.get("CLAN_DESTINY_BACKUPS_RUNDIR", "/run")
 
 
 class Client:
@@ -41,33 +50,21 @@ class Client:
     def issue_cert(
         self,
         id: str,
-        command: Sequence[str],
         valid_principals: Iterable[str] = ("root",),
     ) -> Iterator[Path]:
-        response = self._vault.secrets.ssh.sign_ssh_key(
+        # The client no longer dictates the server command (spec §4.3): we
+        # send NO critical_options, so the role's default force-command is
+        # applied and `allowed_critical_options = "none"` rejects any
+        # caller-supplied override (spec §6.3). The cert only needs to be
+        # valid at connection time (the session continues past expiry), so a
+        # short 1h ttl suffices (the role caps max_ttl at 24h).
+        response: Any = self._vault.secrets.ssh.sign_ssh_key(
             self._signer_role,
             self._public_key.read_text(),
-            ttl="1d",
+            ttl="1h",
             valid_principals=",".join(valid_principals),
             cert_type="user",
             key_id=id,
-            # In a future iteration of this we can implement some kind of
-            # well-known command to be executed server (sshd) side so that
-            # we can truly force a (static) command here. The command would
-            # then receive a "rpc call" on stdin with the job name, then
-            # generate and execute the appropriate commands based on that. This
-            # would increase security since the signer_role we use here
-            # wouldn't be able to generate arbitrary commands anymore. The
-            # server could also use the `SSH_CLIENT` and `SSH_CONNECTION` to
-            # authenticate the client based on its source IP. If we set
-            # `ExposeAuthInfo` in `sshd_config` we could also authenticate the
-            # client based on its identity, and we could juste use the host
-            # keys as the *client-side* authentication.
-            critical_options={
-                # I wonder if the way the command gets
-                # shell-escaped matters to sshd:
-                "force-command": shlex.join(command),
-            },
             mount_point=self._mount_point,
         )
         if not isinstance(response, dict):
@@ -78,10 +75,14 @@ class Client:
             raise Error(msg)
 
         signed_key = response["data"]["signed_key"]
+        # Keep the secret material off persistent storage: write the cert
+        # under /run (tmpfs); RAII deletes it on exit (spec §4.3).
         with tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",
+            dir=_run_dir(),
             prefix="clan-destiny-backups",
+            delete=True,
         ) as certificate:
             assert certificate.write(signed_key) == len(signed_key)
             certificate.flush()
@@ -97,8 +98,8 @@ class TLSAdapter(requests.adapters.HTTPAdapter):
         self,
         server_name: str | None,
         ca_certs: Path | None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> None:
         msg = "At least one of server_name or ca_certs must be set"
         assert ca_certs or server_name, msg
@@ -108,7 +109,13 @@ class TLSAdapter(requests.adapters.HTTPAdapter):
         super().__init__(*args, **kwargs)
 
     @override
-    def cert_verify(self, conn, url, verify, cert):
+    def cert_verify(
+        self,
+        conn: Any,
+        url: Any,
+        verify: Any,
+        cert: Any,
+    ) -> None:
         # The implementation from `requests.adapters.HTTPAdapter` overrides
         # ca_certs on the connection returned by the poolmanager for some
         # reason. It seems to only apply for a situation with a (client) cert.
@@ -117,7 +124,7 @@ class TLSAdapter(requests.adapters.HTTPAdapter):
         pass
 
     @override
-    def init_poolmanager(self, *args, **kwargs):
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
         if self.server_name:
             kwargs["server_hostname"] = self.server_name
         if self.ca_certs:

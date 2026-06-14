@@ -1,17 +1,18 @@
 import enum
 import pydantic
-import socket
 import urllib.parse
 
 from pathlib import Path
-from typing import Annotated, Any, NamedTuple, override, Self
+from typing import Annotated, Any, override, Self
 
 
 class BaseModel(pydantic.BaseModel):
     @staticmethod
     def _to_camel(snake: str) -> str:
         components = snake.split("_")
-        return components[0] + "".join(word.capitalize() for word in components[1:])
+        return components[0] + "".join(
+            word.capitalize() for word in components[1:]
+        )
 
     model_config = pydantic.ConfigDict(
         alias_generator=_to_camel,
@@ -31,6 +32,13 @@ class BackupDirection(enum.Enum):
     PULL = "pull"
 
 
+class BackupAction(enum.Enum):
+    # Defined here (not in job.py) so that rsync.py and job.py can both
+    # import it without a job<->rsync import cycle (spec §2.3).
+    DUMP = "dump"
+    RESTORE = "restore"
+
+
 class B2(BaseModel):
     bucket: str
     key_id_path: pydantic.FilePath
@@ -48,6 +56,15 @@ class B2(BaseModel):
         object.__setattr__(self, "application_key", app_key)
 
 
+def _validate_absolute(path: str) -> str:
+    if not path.startswith("/"):
+        raise ValueError(f"path must be absolute, got: {path}")
+    return path
+
+
+AbsolutePath = Annotated[str, pydantic.AfterValidator(_validate_absolute)]
+
+
 class OpenBao(BaseModel):
     addr: str
     role_id_path: pydantic.FilePath
@@ -60,6 +77,12 @@ class OpenBao(BaseModel):
     tls_server_name: str | None = None
     engine_path: str
     signer_role: str
+
+    # The on-disk path to the backups CA public key (the `ssh-public-key`
+    # var of the clan-destiny-backups-ca generator, spec §1.4). It is an
+    # AbsolutePath (not a FilePath) so config loading stays build-safe and
+    # load-safe even where the file is absent.
+    public_key_path: AbsolutePath
 
     @pydantic.model_validator(mode="after")
     def derive_tls_server_name(self) -> Self:
@@ -80,6 +103,10 @@ class SSH(BaseModel):
     public_key_path: pydantic.FilePath
     private_key_path: pydantic.FilePath
 
+    # base64 ed25519 key body -> fqdn that owns it (spec §1.5). It maps a
+    # presented certificate's embedded host key back to the caller's fqdn.
+    known_hosts: dict[str, str] = pydantic.Field(default_factory=dict)
+
     @property
     def public_key(self) -> Path:
         return self.public_key_path
@@ -94,15 +121,6 @@ class Restic(BaseModel):
     b2: B2
 
 
-def _validate_absolute(path: str) -> str:
-    if not path.startswith("/"):
-        raise ValueError(f"path must be absolute, got: {path}")
-    return path
-
-
-AbsolutePath = Annotated[str, pydantic.AfterValidator(_validate_absolute)]
-
-
 class BackupJob(BaseModel):
     type: BackupType
     direction: BackupDirection
@@ -113,6 +131,14 @@ class BackupJob(BaseModel):
     one_file_system: bool = True
     password_path: pydantic.FilePath | None = None
     retention: str | None = None
+
+    # Pre/post hooks (spec §1.3). Each is an absolute path to a program (a
+    # Nix derivation output). AbsolutePath, not FilePath, so the path need
+    # not exist in the build sandbox. Hooks are push-only (see below).
+    pre_dump_command: AbsolutePath | None = None
+    post_dump_command: AbsolutePath | None = None
+    pre_restore_command: AbsolutePath | None = None
+    post_restore_command: AbsolutePath | None = None
 
     @pydantic.model_validator(mode="after")
     def validate_job_requirements(self) -> Self:
@@ -130,57 +156,61 @@ class BackupJob(BaseModel):
             if self.direction != BackupDirection.PUSH:
                 raise ValueError("restic-b2 jobs only support push direction")
             if not self.password_path:
-                raise ValueError("a password file is required for restic-b2 jobs")
+                raise ValueError(
+                    "a password file is required for restic-b2 jobs"
+                )
+
+        # Hooks are push-only (spec §1.3): a hook runs on local_host, which
+        # only holds the data on a push job.
+        if self.direction != BackupDirection.PUSH and any(
+            (
+                self.pre_dump_command,
+                self.post_dump_command,
+                self.pre_restore_command,
+                self.post_restore_command,
+            )
+        ):
+            raise ValueError("hooks are only supported on push jobs")
 
         return self
 
 
-class ValidationContext(NamedTuple):
-    fqdn: str
-
-
 class Config(BaseModel):
+    # Authoritative local fqdn, supplied by the NixOS module (spec §1.2).
+    fqdn: str
     jobs_by_name: dict[str, BackupJob] = pydantic.Field(default_factory=dict)
     restic: Restic | None = None
     ssh: SSH | None = None
 
     @pydantic.model_validator(mode="after")
-    def validate_config_requirements(
-        self,
-        info: pydantic.ValidationInfo,
-    ) -> Self:
-        if isinstance(info.context, ValidationContext):
-            local_host = info.context.fqdn
-        else:
-            # You can't really pass a validation context when you directly
-            # instantiate the model (which is useful in tests), so default
-            # to `socket.getfqdn()` in that case.
-            reason = f"Expected ValidationContext got: {type(info.context)}"
-            assert info.context is None, reason
-            local_host = socket.getfqdn()
-        counts: dict[BackupType, int] = {t: 0 for t in BackupType}
+    def validate_config_requirements(self) -> Self:
+        # Require `restic` when any restic-b2 job is local; require `ssh`
+        # when any rsync job involves this host as client OR server (the
+        # §1.6 gap fix: a pure backup server runs sshd-agent and needs ssh
+        # config yet owns no local rsync job).
+        restic_local = 0
+        rsync_participates = 0
         for job in self.jobs_by_name.values():
-            counts[job.type] += 1 if job.local_host == local_host else 0
+            if job.type == BackupType.RESTIC_B2:
+                if job.local_host == self.fqdn:
+                    restic_local += 1
+            elif job.type == BackupType.RSYNC:
+                if job.local_host == self.fqdn or job.remote_host == self.fqdn:
+                    rsync_participates += 1
 
-        restic_b2_count = counts[BackupType.RESTIC_B2]
-        if restic_b2_count > 0 and self.restic is None:
-            msg = (
-                f"{restic_b2_count} restic-b2 job(s) configured but "
+        if restic_local > 0 and self.restic is None:
+            raise ValueError(
+                f"{restic_local} restic-b2 job(s) configured but "
                 f"restic config is missing"
             )
-            raise ValueError(msg)
-
-        rsync_count = counts[BackupType.RSYNC]
-        if rsync_count > 0 and self.ssh is None:
-            msg = (
-                f"{rsync_count} rsync job(s) configured but "
+        if rsync_participates > 0 and self.ssh is None:
+            raise ValueError(
+                f"{rsync_participates} rsync job(s) involve this host but "
                 f"ssh config is missing"
             )
-            raise ValueError(msg)
-
         return self
 
 
-def load(filename: Path, fqdn: str | None = None) -> Config:
-    context = ValidationContext(fqdn if fqdn is not None else socket.getfqdn())
-    return Config.model_validate_json(filename.read_text(), context=context)
+def load(filename: Path) -> Config:
+    # The fqdn now comes from the file itself (spec §1.2); no parameter.
+    return Config.model_validate_json(filename.read_text())
