@@ -89,6 +89,17 @@ necessary rather than reverted.
    `"https://${vaultFqdn}:${toString ports.vault}"` per §5.3. **Sound.**
 3. **`jobName` → `_jobName`** in one `filterAttrs` lambda to keep `deadnix --fail`
    clean. **Sound** cosmetic.
+4. **Dropped the §5.2 Nix "hooks-only-on-push" assertion** (clan-destiny
+   `4cec720`, post-implementation). §5.2 specified a build-time Nix assertion
+   mirroring the rule that hooks are only valid on push jobs. It was the *only*
+   Python job-config rule duplicated in Nix, and it duplicated
+   `config.py:validate_job_requirements`, which enforces hooks-push-only at
+   runtime **and** at build time (the JSON derivation's checkPhase runs
+   `validate-config`). Removing it keeps the Python validator the single source
+   of truth and avoids drift. The Nix-only invariants the Python validator
+   cannot see — `knownHosts` pubkey-uniqueness and `PermitRootLogin` — are
+   **retained**. **Sound** (no loss of enforcement; the assertion was
+   redundant).
 
 ### @destiny-config
 
