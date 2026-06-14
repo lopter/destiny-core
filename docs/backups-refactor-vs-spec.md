@@ -14,9 +14,11 @@ README §0 + §1–§8 + `skeleton/`). Commits reviewed:
 Bottom line: the implementation is faithful and high quality. The §3 security
 core matches the normative skeletons exactly. Review surfaced **one blocker**
 (clan: stale CLI verb in the production systemd unit) and **one should-fix**
-(core: the interactive rsync scripts can't expand the JIT cert path). Both were
-routed to their owners; this report records the as-found state and the
-adjudication of every deviation.
+(core: the interactive rsync scripts couldn't expand the JIT cert path). Both
+were routed to their owners, **fixed (clan `59c4acc`, core `133b1ef`), and
+re-verified green** before this report was finalized. No blocker or should-fix
+remains. This report records the as-found state and the adjudication of every
+deviation.
 
 ---
 
@@ -95,11 +97,11 @@ necessary rather than reverted.
 
 ---
 
-## (b) Changes I required (and why)
+## (b) Changes I required (and why) — both RESOLVED + re-verified
 
-### BLOCKER — @clan-destiny systemd unit uses the removed `dump run` verb
+### BLOCKER (RESOLVED, clan `59c4acc`) — systemd unit used the removed `dump run` verb
 
-`library/nix/nixosModules/backups.nix:325`:
+As found, `library/nix/nixosModules/backups.nix:325` was:
 
 ```nix
 ExecStart = "${destiny-core'.backups}/bin/clan-destiny-backups dump run";
@@ -107,7 +109,7 @@ ExecStart = "${destiny-core'.backups}/bin/clan-destiny-backups dump run";
 
 §4.1 removed the `dump` command *group* (and its `run`/`is-mounted`
 subcommands); `dump` is now a direct command taking only `--job` (repeatable).
-`clan-destiny-backups dump run` is rejected by the new click CLI — verified
+`clan-destiny-backups dump run` was rejected by the new click CLI — verified
 empirically:
 
 ```
@@ -115,32 +117,37 @@ exit_code: 2
 Error: Got unexpected extra argument (run)
 ```
 
-So `clan-destiny-backups.service` (driven by the 12h/1d timer) would fail on
-every scheduled run. The NixOS VM test did not catch this because it invokes
+So `clan-destiny-backups.service` (driven by the 12h/1d timer) would have failed
+on every scheduled run. The NixOS VM test did not catch this because it invokes
 `clan-destiny-backups dump --job <name>` directly and never exercises the
-systemd unit. **Required fix:** `ExecStart = "… clan-destiny-backups dump"`
-(bare `dump` runs all local jobs — the §2.6/§4.1 replacement for `dump run`).
-Routed to `clan`.
+systemd unit. **Fix applied:** `ExecStart = "… clan-destiny-backups dump"` (bare
+`dump` runs all local jobs — the §2.6/§4.1 replacement for `dump run`).
+**Re-verified:** bare `dump` exits 0 ("No backups configured"); the ashpool
+config JSON still builds and the `validate-config` checkPhase passes;
+nixfmt + deadnix still clean.
 
-### SHOULD-FIX — @destiny-core interactive rsync scripts can't expand `$CERT`
+### SHOULD-FIX (RESOLVED, core `133b1ef` fixup) — interactive rsync scripts couldn't expand `$CERT`
 
-`clan_destiny/backups/job.py`, `RsyncBackupJob._render_one_script` builds the
-rendered `dump.sh`/`restore.sh` rsync line via
-`mirror_copy(..., Path("$CERT"), ...)`. `mirror_copy` → `_make_base` runs every
-identity file through `shlex.quote`, so the placeholder becomes
-`-i '$CERT'` (single-quoted). A POSIX shell does **not** expand a single-quoted
-`$CERT`, so the rendered rsync would look for an identity file literally named
-`$CERT` and fail — the script mints a JIT cert into `"$d"` but then never uses
-it. Verified the rendered output (`-i '$CERT'`) and the shell behaviour
-(`sh -c "echo -i '$CERT'"` → `-i $CERT`, no expansion).
+As found, `clan_destiny/backups/job.py`
+`RsyncBackupJob._render_one_script` built the rendered `dump.sh`/`restore.sh`
+rsync line via `mirror_copy(..., Path("$CERT"), ...)`. `mirror_copy` →
+`_make_base` runs every identity file through `shlex.quote`, so the placeholder
+became `-i '$CERT'` (single-quoted). A POSIX shell does **not** expand a
+single-quoted `$CERT`, so the rendered rsync would look for an identity file
+literally named `$CERT` and fail — the script minted a JIT cert into `"$d"` but
+then never used it. Verified the original rendered output (`-i '$CERT'`) and the
+shell behaviour (`sh -c "echo -i '$CERT'"` → `-i $CERT`, no expansion).
 
-Scope is the `interactive` developer command for rsync jobs only (§4.4);
-production dump/restore and the sshd-agent path pass real cert paths and are
-unaffected. No test executes a rendered rsync `dump.sh`/`restore.sh`, which is
-why it slipped through. **Suggested fix:** render with a metachar-free sentinel
-that survives `shlex.quote` bare (e.g. `__CERT__`) and string-swap it for
-`"$CERT"` in the joined command; add a regression test that the rendered script
-contains an expandable `$CERT`. Routed to `core`.
+Scope was the `interactive` developer command for rsync jobs only (§4.4);
+production dump/restore and the sshd-agent path pass real cert paths and were
+unaffected. No test executed a rendered rsync `dump.sh`/`restore.sh`, which is
+why it slipped through. **Fix applied:** render with the metachar-free sentinel
+`__CERT__` (`shlex.quote("__CERT__") == "__CERT__"`, stays bare) and
+`.replace("__CERT__", '"$CERT"')` on the joined command, so the real host-key
+path keeps its quoting and `$CERT` is double-quoted (expandable, space-safe). A
+regression test was added (`tests/test_interactive.py::test_rendered_dump_uses_expandable_cert`).
+**Re-verified:** the rendered line is now `-i /etc/ssh/host_key -i "$CERT"`;
+mypy clean; pytest 73/73.
 
 ---
 
@@ -190,9 +197,10 @@ this refactor changed) are clean.
 
 **pytest — `tests/` (backups devShell, real bao + real sshd):**
 ```
-.......................................................................  [100%]
-71 passed in 6.02s
+73 passed in 5.90s
 ```
+(71 at first pass; 73 after the core `133b1ef` fixup added
+`tests/test_interactive.py`.)
 
 **`nix build .#toolbelt`** — exit 0. Packaged policies present in the build
 output:
