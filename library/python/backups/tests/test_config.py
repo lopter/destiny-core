@@ -156,3 +156,46 @@ def test_restic_required_for_local_b2_job(tmp_path: Path) -> None:
                 )
             },
         )
+
+
+def _b2_job(
+    *, local_host: str, password_path: Path | None = None
+) -> config.BackupJob:
+    return config.BackupJob(
+        type=config.BackupType.RESTIC_B2,
+        direction=config.BackupDirection.PUSH,
+        local_host=local_host,
+        local_path="/srv/db",
+        retention="6m",
+        password_path=password_path,
+    )
+
+
+def test_password_required_for_local_b2_job() -> None:
+    # local_host == fqdn -> this host owns the B2 job -> a password file is
+    # required (strict where it matters: the ashpool case).
+    with pytest.raises(
+        pydantic.ValidationError,
+        match="runs on this host but has no password file",
+    ):
+        config.Config(
+            fqdn=FQDN,
+            restic=None,
+            jobs_by_name={"b": _b2_job(local_host=FQDN)},
+        )
+
+
+def test_password_not_required_for_non_local_b2_job() -> None:
+    # local_host != fqdn -> this host does not own the B2 job, and the B2
+    # password is the owner's per-machine secret. The fleet-wide jobsByName
+    # still carries it, but validation must pass here (the wintermute case
+    # that carries ashpool's B2 jobs). No restic block needed either, since
+    # no B2 job is local.
+    cfg = config.Config(
+        fqdn="wks-sfo-wintermute.kalessin.fr",
+        restic=None,
+        jobs_by_name={
+            "certbot_on_b2": _b2_job(local_host="nsrv-sfo-ashpool.kalessin.fr")
+        },
+    )
+    assert cfg.jobs_by_name["certbot_on_b2"].password_path is None

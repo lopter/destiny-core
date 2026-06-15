@@ -87,6 +87,19 @@ necessary rather than reverted.
     `ClickException`. The "private key never touches persistent storage" intent
     holds (`/run/user/$uid` is a mode-700 user-owned tmpfs). **Sound +
     necessary** (spec error; re-validated end-to-end as a non-root user).
+11. **restic-b2 password requirement is fqdn-aware, not intrinsic per-job**
+    (`config.py`). §1.3 framed "a password file is required for restic-b2
+    jobs" as a per-job rule, but `jobsByName` is fleet-wide and the B2
+    password is the owning host's per-machine secret — so a host that does
+    not own a B2 job still carries it (without a password) and
+    `clan machines update` failed validation on it (e.g. wintermute carrying
+    ashpool's B2 jobs). Moved the check out of `BackupJob.validate_job_requirements`
+    (which can't see the fqdn) into `Config.validate_config_requirements`,
+    gated on `local_host == self.fqdn` like the `restic`/`ssh` blocks (§1.6);
+    the error now names the job. Strict where it matters (the owning host
+    still requires a password), relaxed where it doesn't. **Sound +
+    necessary** (real `clan machines update` failure; both sides covered by
+    new tests + verified against the committed binary).
 
 ### @clan-destiny
 

@@ -162,10 +162,12 @@ class BackupJob(BaseModel):
                 raise ValueError("retention is required for restic-b2 jobs")
             if self.direction != BackupDirection.PUSH:
                 raise ValueError("restic-b2 jobs only support push direction")
-            if not self.password_path:
-                raise ValueError(
-                    "a password file is required for restic-b2 jobs"
-                )
+            # The password requirement is NOT intrinsic to the job: the B2
+            # password is the owning host's per-machine secret, absent on
+            # other hosts. jobsByName is fleet-wide, so a host that does not
+            # own a B2 job still carries it in its config. The requirement is
+            # therefore fqdn-gated in Config.validate_config_requirements
+            # (which knows self.fqdn), not here. (§1.3/§1.6)
 
         # Hooks are push-only (spec §1.3): a hook runs on local_host, which
         # only holds the data on a push job.
@@ -197,10 +199,17 @@ class Config(BaseModel):
         # config yet owns no local rsync job).
         restic_local = 0
         rsync_participates = 0
-        for job in self.jobs_by_name.values():
+        for name, job in self.jobs_by_name.items():
             if job.type == BackupType.RESTIC_B2:
                 if job.local_host == self.fqdn:
                     restic_local += 1
+                    # The B2 password is this host's per-machine secret; only
+                    # require it for jobs this host actually runs (§1.6).
+                    if not job.password_path:
+                        raise ValueError(
+                            f"restic-b2 job {name} runs on this host but "
+                            f"has no password file"
+                        )
             elif job.type == BackupType.RSYNC:
                 if job.local_host == self.fqdn or job.remote_host == self.fqdn:
                     rsync_participates += 1
