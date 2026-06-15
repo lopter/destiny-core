@@ -230,7 +230,7 @@ def init_ca(
     logging.info(
         f"Done. Create the shared AppRole next, e.g.:\n"
         f"  clan-destiny vault rotate-approle --role backups "
-        f"--vault-policy-path <toolbelt.vault_policies/{SIGNER_POLICY}.hcl> "
+        f"--vault-policy {SIGNER_POLICY} "
         f"--vars-generator clan-destiny-backups-common "
         f"--machine {clan_vars_machine}"
     )
