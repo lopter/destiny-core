@@ -1,4 +1,5 @@
 import click
+import contextlib
 import functools
 import json
 import logging
@@ -376,6 +377,15 @@ The following clan vars will be set for the given machine and var generator:
     type=click.Choice(_packaged_policy_names()),
 )
 @click.option(
+    "--vault-policy-path",
+    help=(
+        "Escape hatch: attach an arbitrary out-of-tree policy .hcl from the "
+        "filesystem instead of a packaged one. Mutually exclusive with "
+        "--vault-policy; the policy NAME is the file stem."
+    ),
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
     "--vault-root-token-pass-name",
     help="The name of the `pass' secret where your Vault root token is stored",
     default="io/lightsd/pki/vault/root_token",
@@ -400,9 +410,15 @@ def rotate_approle(
     role: str,
     vault_root_token_pass_name: str,
     vault_policy: Optional[str],
+    vault_policy_path: Optional[Path],
     machine: str,
     vars_generator: str,
 ) -> None:
+    if vault_policy is not None and vault_policy_path is not None:
+        raise click.UsageError(
+            "--vault-policy and --vault-policy-path are mutually exclusive."
+        )
+
     vault_env = os.environ.copy()
     vault_env["BAO_TOKEN"] = utils.pass_store.show(vault_root_token_pass_name)
     vault_call = functools.partial(
@@ -414,27 +430,34 @@ def rotate_approle(
 
     vault_approle_path = f"auth/approle/role/{role}"
 
-    # The policy is a packaged toolbelt/vault_policies/<name>.hcl, chosen by
-    # --vault-policy (a Choice over the packaged stems). It defaults to the
-    # policy named like --role; the NAME is decoupled from the AppRole name so
-    # e.g. role `backups` carries policy `ssh-backups-signer` (§6.4, §6.5).
-    # An explicit --vault-policy is already validated by click; the implicit
-    # role-named default is validated here against the same set.
-    vault_policy_name = vault_policy if vault_policy is not None else role
-    if vault_policy_name not in _packaged_policy_names():
-        logging.error(
-            f"No packaged vault policy named {vault_policy_name!r} (looked "
-            f"for toolbelt/vault_policies/{vault_policy_name}.hcl). Pass "
-            f"--vault-policy with one of: "
-            f"{', '.join(_packaged_policy_names())}."
-        )
-        sys.exit(1)
+    # Resolve the policy file (its NAME is the file stem, decoupled from the
+    # AppRole name so e.g. role `backups` carries policy `ssh-backups-signer`;
+    # §6.4, §6.5). --vault-policy-path is an out-of-tree escape hatch; else the
+    # policy is the packaged toolbelt/vault_policies/<name>.hcl chosen by
+    # --vault-policy (a Choice, already validated by click) or, by default, the
+    # one named like --role (validated here against the same packaged set).
+    with contextlib.ExitStack() as stack:
+        if vault_policy_path is not None:
+            policy_path = vault_policy_path
+        else:
+            vault_policy_name = vault_policy if vault_policy else role
+            if vault_policy_name not in _packaged_policy_names():
+                logging.error(
+                    f"No packaged vault policy named {vault_policy_name!r} "
+                    f"(looked for "
+                    f"toolbelt/vault_policies/{vault_policy_name}.hcl). Pass "
+                    f"--vault-policy with one of: "
+                    f"{', '.join(_packaged_policy_names())}."
+                )
+                sys.exit(1)
+            # Materialise the packaged .hcl to a real path for the duration of
+            # the `bao policy write` call (extracting from a zip if needed).
+            policies = resources.files("toolbelt.vault_policies")
+            ref = policies / f"{vault_policy_name}.hcl"
+            policy_path = stack.enter_context(resources.as_file(ref))
 
-    # Materialise the packaged .hcl to a real path for the `bao policy write`
-    # call (importlib.resources, extracting from a zip if needed).
-    policies = resources.files("toolbelt.vault_policies")
-    ref = policies / f"{vault_policy_name}.hcl"
-    with resources.as_file(ref) as policy_path:
+        vault_policy_name = policy_path.stem
+
         auth_methods = json.loads(
             vault_call(
                 ["bao", "auth", "list", "-format=json"],
