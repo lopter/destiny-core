@@ -8,6 +8,7 @@ under its RAII context manager, and emails the status.
 
 import asyncio
 import logging
+import random
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -44,7 +45,7 @@ def run(
     only: Sequence[str] = (),
 ) -> None:
     selected = _select_jobs(cfg, only)
-
+    random.shuffle(selected)
     job_count = 0
     job_total = 0
     for name in selected:
