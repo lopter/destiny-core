@@ -47,7 +47,13 @@ from typing import NoReturn
 
 import click
 
-from clan_destiny.qemu_backup_hooks import hookenv, qmp, snapshot
+from clan_destiny.qemu_backup_hooks import qmp, snapshot
+
+# The clan-destiny-backups runner invokes a hook with these env vars (job.py
+# `_hook_env`); click reads the ones each command needs straight from the
+# environment via `envvar=`, so there is no separate env-parsing layer.
+JOB_ENVVAR = "CLAN_DESTINY_BACKUPS_JOB"
+RUN_STATUS_ENVVAR = "CLAN_DESTINY_BACKUPS_RUN_STATUS"
 
 logger = logging.getLogger("qemu_backup_hooks.cli")
 
@@ -127,10 +133,11 @@ def main(
 
 
 @main.command("pre-dump")
+@click.option("--job", envvar=JOB_ENVVAR, required=True)
 @click.pass_obj
-def pre_dump(ctx: _Ctx) -> None:
+def pre_dump(ctx: _Ctx, job: str) -> None:
     """Snapshot the live VM and print the base image path for rsync."""
-    _load_env_or_die("dump")
+    logger.info("pre-dump for job %s", job)
     base = Path(ctx.base_image)
     # We back up the base image in place: it lives under the job's localPath
     # (where it must, to satisfy the runner's path rule), and keeping it there
@@ -215,15 +222,12 @@ def _rollback_overlay(
 
 
 @main.command("post-dump")
+@click.option("--job", envvar=JOB_ENVVAR, required=True)
+@click.option("--run-status", envvar=RUN_STATUS_ENVVAR, default=None)
 @click.pass_obj
-def post_dump(ctx: _Ctx) -> None:
+def post_dump(ctx: _Ctx, job: str, run_status: str | None) -> None:
     """Commit the overlay back into the base, regardless of transfer status."""
-    env = _load_env_or_die("dump")
-    logger.info(
-        "post-dump for job %s: transfer status=%s",
-        env.job,
-        env.run_status,
-    )
+    logger.info("post-dump for job %s: transfer status=%s", job, run_status)
     try:
         with qmp.QMPClient(ctx.qmp_socket) as client:
             snapshot.commit_overlay(client, base_image=ctx.base_image)
@@ -234,14 +238,15 @@ def post_dump(ctx: _Ctx) -> None:
         _die(f"failed to commit/remove the backup overlay: {ex}")
 
     _remove_overlay_file(ctx.overlay_file)
-    logger.info("overlay committed and removed for job %s", env.job)
+    logger.info("overlay committed and removed for job %s", job)
 
 
 @main.command("pre-restore")
+@click.option("--job", envvar=JOB_ENVVAR, required=True)
 @click.pass_obj
-def pre_restore(ctx: _Ctx) -> None:
+def pre_restore(ctx: _Ctx, job: str) -> None:
     """Guard the VM is stopped, then print the base image restore target."""
-    _load_env_or_die("restore")
+    logger.info("pre-restore for job %s", job)
     base = Path(ctx.base_image)
     # The restore target is the base image in place (under localPath). Unlike
     # dump, we do NOT require it to exist: a restore may be re-creating it on a
@@ -265,32 +270,20 @@ def pre_restore(ctx: _Ctx) -> None:
 
 
 @main.command("post-restore")
+@click.option("--job", envvar=JOB_ENVVAR, required=True)
+@click.option("--run-status", envvar=RUN_STATUS_ENVVAR, default=None)
 @click.pass_obj
-def post_restore(ctx: _Ctx) -> None:
+def post_restore(ctx: _Ctx, job: str, run_status: str | None) -> None:
     """Log the restore outcome; the operator starts the VM manually."""
-    env = _load_env_or_die("restore")
     logger.info(
         "post-restore for job %s: transfer status=%s; the VM was left stopped "
-        "— start qemu-etke-cc.service to boot the restored disk",
-        env.job,
-        env.run_status,
+        "— start the VM's service to boot the restored disk",
+        job,
+        run_status,
     )
 
 
 # ---- helpers ------------------------------------------------------------
-
-
-def _load_env_or_die(expected_action: str) -> hookenv.HookEnv:
-    try:
-        env = hookenv.load()
-    except hookenv.HookEnvError as ex:
-        _die(str(ex))
-    if env.action != expected_action:
-        _die(
-            f"hook invoked for action {env.action!r} but this is a "
-            f"{expected_action!r} hook"
-        )
-    return env
 
 
 def _remove_overlay_file(overlay_file: str) -> None:

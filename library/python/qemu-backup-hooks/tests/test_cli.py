@@ -1,5 +1,6 @@
-"""CLI tests: the action guard, the fail-closed pre-dump (no stdout on error),
-the pre-dump overlay rollback on failure, and the happy-path stdout contract.
+"""CLI tests: the fail-closed pre-dump (no stdout on error), the pre-dump
+overlay rollback on failure, the happy-path stdout contract, and the env-var
+contract (click reads CLAN_DESTINY_BACKUPS_JOB / _RUN_STATUS via `envvar=`).
 Collaborators (the QMP client and the snapshot helpers) are stubbed with
 monkeypatch so no VM is needed."""
 
@@ -26,16 +27,13 @@ class _FakeClient:
         return {"running": True}
 
 
-def _env(tmp_path: Path, action: str, **extra: str) -> dict[str, str]:
+def _env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    # The runner sets these; click reads JOB (and RUN_STATUS for post-hooks)
+    # via `envvar=`. data/disk.raw exists so pre-dump's is_file() check passes.
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)
     (data / "disk.raw").write_text("x")
-    env = {
-        "CLAN_DESTINY_BACKUPS_JOB": "qemu_etke_cc",
-        "CLAN_DESTINY_BACKUPS_ACTION": action,
-        "CLAN_DESTINY_BACKUPS_LOCAL_PATH": str(data),
-        "CLAN_DESTINY_BACKUPS_TMP_DIR": str(tmp_path / "tmp"),
-    }
+    env = {"CLAN_DESTINY_BACKUPS_JOB": "qemu_etke_cc"}
     env.update(extra)
     return env
 
@@ -51,13 +49,12 @@ def _run(args: list[str], env: dict[str, str]) -> Result:
     )
 
 
-def test_pre_dump_wrong_action_fails_closed(tmp_path: Path) -> None:
-    # Invoked as pre-dump but the runner says action=restore -> refuse, and
-    # print nothing on stdout.
-    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path, "restore"))
-    assert res.exit_code == 1
-    assert res.stdout == ""
-    assert "restore" in res.stderr
+def test_pre_dump_missing_job_env_fails(tmp_path: Path) -> None:
+    # click enforces the env contract: CLAN_DESTINY_BACKUPS_JOB feeds the
+    # required --job, so its absence is a usage error (no env-parsing layer).
+    res = _run(_global_args(tmp_path) + ["pre-dump"], {})
+    assert res.exit_code != 0
+    assert "job" in res.stderr.lower()
 
 
 def test_pre_dump_happy_path_prints_base(
@@ -73,20 +70,16 @@ def test_pre_dump_happy_path_prints_base(
             device="virtio0", active_file="/ov.qcow2", base_file=str(base)
         ),
     )
-    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path, "dump"))
+    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path))
     assert res.exit_code == 0
     assert res.stdout.strip() == str(base)
 
 
-def test_pre_dump_missing_base_image_fails_closed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_pre_dump_missing_base_image_fails_closed(tmp_path: Path) -> None:
     # The base image does not exist -> refuse before any QMP work, no stdout.
     missing = tmp_path / "data" / "absent.raw"
-    # _env still creates data/disk.raw, but we point --base-image elsewhere.
     args = ["--qmp-socket", "/unused.sock", "--base-image", str(missing)]
-    res = _run(args + ["pre-dump"], _env(tmp_path, "dump"))
+    res = _run(args + ["pre-dump"], _env(tmp_path))
     assert res.exit_code == 1
     assert res.stdout == ""
     assert "does not exist" in res.stderr
@@ -110,7 +103,7 @@ def test_pre_dump_snapshot_error_rolls_back_and_no_stdout(
 
     monkeypatch.setattr(cli_mod.snapshot, "create_overlay", _boom)
     monkeypatch.setattr(cli_mod.snapshot, "commit_overlay", _rollback)
-    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path, "dump"))
+    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path))
     assert res.exit_code == 1
     assert res.stdout == ""  # fail closed: nothing on stdout
     assert rolled_back == [True]  # the overlay rollback was attempted
@@ -133,7 +126,7 @@ def test_pre_dump_rollback_failure_is_loud(
 
     monkeypatch.setattr(cli_mod.snapshot, "create_overlay", _create_boom)
     monkeypatch.setattr(cli_mod.snapshot, "commit_overlay", _commit_boom)
-    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path, "dump"))
+    res = _run(_global_args(tmp_path) + ["pre-dump"], _env(tmp_path))
     assert res.exit_code == 1
     assert res.stdout == ""
     assert "dangling overlay" in res.stderr
@@ -152,7 +145,7 @@ def test_post_dump_commit_failure_is_loud(
     monkeypatch.setattr(cli_mod.snapshot, "commit_overlay", _boom)
     res = _run(
         _global_args(tmp_path) + ["post-dump"],
-        _env(tmp_path, "dump", CLAN_DESTINY_BACKUPS_RUN_STATUS="ok"),
+        _env(tmp_path, CLAN_DESTINY_BACKUPS_RUN_STATUS="ok"),
     )
     assert res.exit_code == 1
     assert "commit" in res.stderr
@@ -163,7 +156,7 @@ def test_post_dump_commits_and_removes_overlay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Happy path: commit succeeds and the overlay file is removed.
-    env = _env(tmp_path, "dump", CLAN_DESTINY_BACKUPS_RUN_STATUS="failed")
+    env = _env(tmp_path, CLAN_DESTINY_BACKUPS_RUN_STATUS="failed")
     overlay = tmp_path / "data" / ".disk.raw.clan-destiny-backup-overlay"
     overlay.write_text("overlay")
     monkeypatch.setattr(cli_mod.qmp, "QMPClient", lambda *a, **k: _FakeClient())
