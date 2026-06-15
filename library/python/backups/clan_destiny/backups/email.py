@@ -12,6 +12,7 @@ import gzip
 import logging
 import os
 import smtplib
+import socket
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -79,7 +80,10 @@ def send_status_email(
                 _attach_capture(status_email, fname)
     else:
         body_parts.append("\nThe backup job could not run.")
-    body_parts.append("\n-- \n{}\n".format(__file__))
+    # Signature: name the sending host (complements the subject); never the
+    # source path of this module, which leaks the deploy/checkout location.
+    host = socket.gethostname()
+    body_parts.append(f"\n-- \nclan-destiny-backups on {host}\n")
     status_email.attach(
         email.mime.text.MIMEText("\n".join(body_parts), "plain", "utf-8")
     )
