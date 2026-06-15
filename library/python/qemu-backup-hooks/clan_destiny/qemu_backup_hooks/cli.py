@@ -33,17 +33,16 @@ Restore lifecycle (restore reverses direction):
   post-restore: a no-op hook that just logs (the operator starts the VM).
 
 Everything fails closed: a missing socket, a stopped/running mismatch, or any
-QMP error exits non-zero with a JSON error on stderr, and a pre-hook that
-fails prints nothing on stdout so the backups runner aborts the transfer.
+QMP error exits non-zero with a prefixed message on stderr (`HookError`), and a
+pre-hook that fails prints nothing on stdout so the backups runner aborts the
+transfer.
 """
 
-import json
 import logging
 import os
 import sys
 
 from pathlib import Path
-from typing import NoReturn
 
 import click
 
@@ -69,14 +68,14 @@ def _default_overlay_for(base_image: str) -> str:
     return str(base.with_name(f".{base.name}.clan-destiny-backup-overlay"))
 
 
-def _die(message: str) -> NoReturn:
-    """Emit a JSON error on stderr and exit non-zero (fail closed)."""
-    sys.stderr.write(
-        "clan-destiny-qemu-backup-hooks: "
-        + json.dumps({"error": message}, separators=(",", ":"))
-        + "\n"
-    )
-    raise SystemExit(1)
+class HookError(click.ClickException):
+    """A hook failure. Prints `clan-destiny-qemu-backup-hooks: <message>` on
+    stderr and exits non-zero (click handles that) — fail closed. The program
+    name prefix tags the line in the backup status email, where the hook's
+    stderr is captured alongside rsync/QMP output."""
+
+    def format_message(self) -> str:
+        return f"clan-destiny-qemu-backup-hooks: {self.message}"
 
 
 def _vm_is_running(client: qmp.QMPClient) -> bool:
@@ -146,7 +145,7 @@ def pre_dump(ctx: _Ctx, job: str) -> None:
     # hook just sanity-checks that the base image actually exists before
     # snapshotting it.
     if not base.is_file():
-        _die(f"base image {base} does not exist or is not a file")
+        raise HookError(f"base image {base} does not exist or is not a file")
 
     # NB: a pre-existing overlay file is removed only inside create_overlay,
     # AFTER QMP confirms the device is on the base — never here. Unlinking it
@@ -156,13 +155,13 @@ def pre_dump(ctx: _Ctx, job: str) -> None:
     try:
         with qmp.QMPClient(ctx.qmp_socket) as client:
             if not _vm_is_running(client):
-                _die(
+                raise HookError(
                     "VM is not running; refusing to snapshot. If the VM is "
                     "intentionally down, back up the base image directly."
                 )
             _create_overlay_or_rollback(ctx, client)
     except (qmp.QMPError, snapshot.SnapshotError) as ex:
-        _die(str(ex))
+        raise HookError(str(ex)) from ex
 
     # Only on full success do we print the rsync source path on stdout.
     click.echo(str(base))
@@ -213,11 +212,11 @@ def _rollback_overlay(
         # The rollback itself failed: an overlay is dangling and live writes
         # are diverting off the base. This is the worst case; surface it as
         # loudly as possible (it is layered on top of the original failure).
-        _die(
+        raise HookError(
             "pre-dump failed and the overlay could NOT be rolled back "
             f"({rollback_ex}); the VM is running on a dangling overlay and "
             "must be inspected immediately. Original failure: " + reason
-        )
+        ) from rollback_ex
     _remove_overlay_file(ctx.overlay_file)
 
 
@@ -235,7 +234,9 @@ def post_dump(ctx: _Ctx, job: str, run_status: str | None) -> None:
         # A failed commit leaves the VM on the overlay: this is the dangerous
         # case. Fail loud so the post-hook failure surfaces in the backup
         # status email; do NOT delete the overlay (it still holds live writes).
-        _die(f"failed to commit/remove the backup overlay: {ex}")
+        raise HookError(
+            f"failed to commit/remove the backup overlay: {ex}"
+        ) from ex
 
     _remove_overlay_file(ctx.overlay_file)
     logger.info("overlay committed and removed for job %s", job)
@@ -259,12 +260,12 @@ def pre_restore(ctx: _Ctx, job: str) -> None:
         try:
             with qmp.QMPClient(ctx.qmp_socket) as client:
                 if _vm_is_running(client):
-                    _die(
-                        "VM is running; stop qemu-etke-cc.service before "
+                    raise HookError(
+                        "VM is running; stop the VM's service before "
                         "restoring so the restore does not corrupt a live disk."
                     )
         except qmp.QMPError as ex:
-            _die(f"could not verify the VM is stopped: {ex}")
+            raise HookError(f"could not verify the VM is stopped: {ex}") from ex
 
     click.echo(str(base))
 
