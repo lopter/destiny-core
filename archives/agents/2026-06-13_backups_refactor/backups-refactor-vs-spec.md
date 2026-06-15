@@ -77,6 +77,16 @@ necessary rather than reverted.
    translation 126/127, post-hook RUN_STATUS, single-use RAII) and the
    orchestrator job-selection + email fallback — exactly the security-relevant
    negative paths. **Sound; strictly additive.**
+10. **`init-ca` generates the CA keypair on the user runtime tmpfs, not
+    `/run`** (`toolbelt/commands/backups.py` `_user_runtime_dir`). §6.2 step 1
+    literally said `dir="/run"`, but that assumed a root context; `init-ca` is
+    operator-run (non-root — uses the operator's `pass` + bao token) and `/run`
+    is root-only-writable, so `mkdtemp(dir="/run")` raised `PermissionError`.
+    The resolver picks the first existing+writable of `XDG_RUNTIME_DIR`,
+    `/run/user/$uid`, then `/run` (only when root), else a clear
+    `ClickException`. The "private key never touches persistent storage" intent
+    holds (`/run/user/$uid` is a mode-700 user-owned tmpfs). **Sound +
+    necessary** (spec error; re-validated end-to-end as a non-root user).
 
 ### @clan-destiny
 
