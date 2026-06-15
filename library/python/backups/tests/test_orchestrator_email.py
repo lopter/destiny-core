@@ -1,6 +1,8 @@
 """Unit tests for the orchestrator job selection and the status email
-(spec §2.6, §2.7). No bao/sshd; the email falls back to logging when no
-local SMTP server is reachable.
+(spec §2.6, §2.7). No bao/sshd. The suite-wide `_block_real_smtp` autouse
+guard (conftest.py) makes smtplib.SMTP unusable, so no test ever contacts a
+real MTA regardless of the host; tests that inspect a sent message stub
+smtplib.SMTP themselves via `_capture_sent`.
 """
 
 import smtplib

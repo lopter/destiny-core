@@ -17,6 +17,7 @@ import pytest
 import random
 import re
 import shutil
+import smtplib
 import socket
 import string
 import subprocess
@@ -105,6 +106,37 @@ class BaoDev(NamedTuple):
     addr: str
     root_token: str
     bao: Callable[..., dict[str, Any]]
+
+
+class _BlockedSMTP(smtplib.SMTP):
+    """Stand-in for smtplib.SMTP that can never reach a real MTA.
+
+    send_status_email does `smtplib.SMTP("localhost").sendmail(...)` in a
+    try/except that delivers mail when localhost has an MTA. On a host
+    running Postfix the suite would otherwise send real status emails to
+    root. Constructing this raises, so no test (present or future) can open a
+    real connection; send_status_email catches it and falls back to logging.
+
+    Subclasses the real SMTP so the full method surface is present for
+    `InstanceDouble("smtplib.SMTP")` verification in tests that DO stub the
+    send path (their dobles `expect` re-patches over this guard).
+    """
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        raise RuntimeError(
+            "smtplib.SMTP is blocked in the test suite; stub it explicitly "
+            "(see tests/test_orchestrator_email.py::_capture_sent) to inspect "
+            "a sent message."
+        )
+
+
+@pytest.fixture(autouse=True)
+def _block_real_smtp(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Suite-wide guard: make it impossible for any test to contact a real
+    # MTA, regardless of the host's mail setup. Tests that exercise the send
+    # path stub smtplib.SMTP themselves (dobles `expect`), which re-patches
+    # over this guard and wins for that test.
+    monkeypatch.setattr(smtplib, "SMTP", _BlockedSMTP)
 
 
 @pytest.fixture(autouse=True)
