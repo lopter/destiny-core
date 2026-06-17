@@ -1,9 +1,9 @@
 """The `sshd-agent` command: the server-side authn/authz/validate/exec
 pipeline run by sshd as the forced command (spec §3.3).
 
-The mount check is wrapped in a module-level `_is_mounted` helper so unit
-tests can stub it without fighting asyncio (§7.4.2). Error strings are
-normative byte-for-byte (§3.3, §3.6, §3.9).
+The endpoint health check is wrapped in a module-level `_check_path_health`
+helper so unit tests can stub it without fighting asyncio (§7.4.2). Error
+strings are normative byte-for-byte (§3.3, §3.6, §3.9).
 """
 
 import asyncio
@@ -31,11 +31,11 @@ def _fail(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def _is_mounted(path: Path) -> bool:
+def _check_path_health(path: Path) -> utils.PathHealth:
     # Thin sync wrapper around the async util so error-branch tests can stub
     # this one function (§7.4.2) instead of exercising findmnt or dobles'
     # async wrap.
-    return asyncio.run(utils.is_mounted(path))
+    return asyncio.run(utils.check_path_health(path))
 
 
 def _ca_key_token(public_key_path: str) -> str:
@@ -118,8 +118,12 @@ def sshd_agent(
         _fail("Authorization failed: not an rsync job")
     assert job.remote_path is not None
 
-    # 6. Mount check (§3.3 step 6).
-    if not _is_mounted(Path(job.remote_path)):
+    # 6. Endpoint health check (§3.3 step 6): the remote_path must exist and
+    # live on a mounted filesystem before we accept a transfer into it.
+    health = _check_path_health(Path(job.remote_path))
+    if health is utils.PathHealth.MISSING:
+        _fail("Authorization failed: remote_path does not exist")
+    if health is utils.PathHealth.NOT_MOUNTED:
         _fail("Authorization failed: remote_path is not mounted")
 
     # 7. Validate the rsync argv (§3.7).

@@ -52,12 +52,23 @@ def run(
         job_cfg = cfg.jobs_by_name[name]
         job_total += 1
 
-        if not asyncio.run(utils.is_mounted(Path(job_cfg.local_path))):
-            msg = f'The filesystem associated with job "{name}" is not mounted'
+        health = asyncio.run(
+            utils.check_path_health(Path(job_cfg.local_path))
+        )
+        if health is not utils.PathHealth.OK:
+            reason = (
+                "does not exist"
+                if health is utils.PathHealth.MISSING
+                else "filesystem not mounted"
+            )
+            msg = (
+                f'The local_path for job "{name}" {reason}: '
+                f"{job_cfg.local_path}"
+            )
             logger.error(msg)
             subject = (
                 f"{job_cfg.type.value} backup job #{name} FAILED "
-                f"({action.value}, filesystem not mounted)"
+                f"({action.value}, {reason})"
             )
             email.send_status_email(subject, None, exec_log=(msg,))
             continue

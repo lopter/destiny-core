@@ -18,7 +18,7 @@ from pathlib import Path
 from click.testing import CliRunner, Result
 from dobles import expect  # type: ignore[import-untyped]
 
-from clan_destiny.backups import config, ssh_ca
+from clan_destiny.backups import config, ssh_ca, utils
 from clan_destiny.backups import rsync as rsync_mod
 from clan_destiny.backups.sshd_agent import auth_info
 from clan_destiny.backups.sshd_agent import command as command_mod
@@ -124,10 +124,23 @@ def test_rejects_undecodable_request(tmp_path: Path) -> None:
 def test_rejects_unmounted_remote_path(tmp_path: Path) -> None:
     cfg, env = _world(tmp_path)
     expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._is_mounted.and_return(False).once()
+    expect(command_mod)._check_path_health.and_return(
+        utils.PathHealth.NOT_MOUNTED
+    ).once()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "remote_path is not mounted" in result.stderr
+
+
+def test_rejects_missing_remote_path(tmp_path: Path) -> None:
+    cfg, env = _world(tmp_path)
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(command_mod)._check_path_health.and_return(
+        utils.PathHealth.MISSING
+    ).once()
+    result = _invoke(cfg, env)
+    assert result.exit_code != 0
+    assert "remote_path does not exist" in result.stderr
 
 
 def test_rejects_bad_rsync_argv(tmp_path: Path) -> None:
@@ -136,7 +149,9 @@ def test_rejects_bad_rsync_argv(tmp_path: Path) -> None:
     marker = rsync_mod.encode_request("job1", config.BackupAction.DUMP)
     env["SSH_ORIGINAL_COMMAND"] = f"{marker} --server --sender -loge. . /d"
     expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._is_mounted.and_return(True).once()
+    expect(command_mod)._check_path_health.and_return(
+        utils.PathHealth.OK
+    ).once()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "Authorization failed" in result.stderr
@@ -145,7 +160,9 @@ def test_rejects_bad_rsync_argv(tmp_path: Path) -> None:
 def test_happy_path_execs_rsync(tmp_path: Path) -> None:
     cfg, env = _world(tmp_path)
     expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._is_mounted.and_return(True).once()
+    expect(command_mod)._check_path_health.and_return(
+        utils.PathHealth.OK
+    ).once()
     # Stub execvp so it does not replace the test process; assert the argv.
     expect(os).execvp.with_args(
         "rsync", ["rsync", "--server", "-loge.", ".", "/d"]
