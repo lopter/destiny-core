@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import cast
 
 from clan_destiny.backups import config, ssh_ca
-from clan_destiny.backups.job import BackupJob, tool_path
+from clan_destiny.backups.job import BackupJob
 
 logger = logging.getLogger("backups.interactive")
 
@@ -49,10 +49,7 @@ def interactive(ctx: click.Context, job_name: str) -> None:
     tmp_dir = Path(tempfile.mkdtemp(suffix=job_name, prefix="backups"))
 
     job = BackupJob.from_name_and_config(job_name, cfg)
-    self_bin = tool_path("clan-destiny-backups")
-    job.render_interactive_scripts(
-        tmp_dir, config_path=config_path, self_bin=self_bin
-    )
+    job.render_interactive_scripts(tmp_dir, config_path=config_path)
 
     click.echo(f"Debug scripts for {job_name} written to {tmp_dir}.")
     click.echo(

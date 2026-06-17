@@ -60,7 +60,7 @@ def _rendered(tmp_path: Path, name: str) -> str:
     dest = tmp_path / "scripts"
     dest.mkdir()
     job.render_interactive_scripts(
-        dest, config_path=tmp_path / "cfg.json", self_bin="/bin/cdb"
+        dest, config_path=tmp_path / "cfg.json"
     )
     return (dest / name).read_text()
 

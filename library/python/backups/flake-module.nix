@@ -3,6 +3,13 @@
   perSystem =
     { pkgs, lib, ... }:
     let
+      runtimeTools = with pkgs; [
+        gzip
+        openssh
+        restic
+        rsync
+        util-linux # findmnt
+      ];
       mkBackups =
         ps:
         ps.buildPythonPackage {
@@ -13,6 +20,8 @@
 
           build-system = [ ps.setuptools ];
 
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+
           dependencies = with ps; [
             click
             hvac
@@ -20,9 +29,8 @@
             requests
           ];
 
-          nativeCheckInputs = [
+          nativeCheckInputs = runtimeTools ++ [
             pkgs.openbao
-            pkgs.openssh # sshd, ssh-keygen for the integration tests
 
             ps.dobles
             ps.pytest
@@ -30,11 +38,12 @@
             ps.types-requests
           ];
 
-          propagatedBuildInputs = with pkgs; [
-            gzip
-            restic
-            rsync
-            util-linux # findmnt
+          makeWrapperArgs = [
+            "--prefix PATH : ${lib.makeBinPath runtimeTools}"
+            # The wrapped script bakes its deps into sys.path via
+            # site.addsitedir, so it never needs PYTHONPATH; clear any
+            # inherited value so it can't inject/shadow modules at runtime.
+            "--unset PYTHONPATH"
           ];
         };
       pythonPkgs = pkgs.python3Packages;

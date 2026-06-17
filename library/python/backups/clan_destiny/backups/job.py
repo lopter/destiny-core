@@ -33,18 +33,6 @@ logger = logging.getLogger("backups.job")
 BackupAction = config.BackupAction
 
 
-def tool_path(name: str) -> str:
-    """Absolute path to an external tool, captured at render time (§4.4).
-
-    Falls back to a `nix-shell -p <pkg> --run <pkg>` invocation when the tool
-    is not on PATH / not propagated by the package.
-    """
-    path = shutil.which(name)
-    if path is not None:
-        return path
-    return f"nix-shell -p {shlex.quote(name)} --run {shlex.quote(name)}"
-
-
 def _read_gzip_text(path: Path) -> str:
     try:
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fp:
@@ -131,7 +119,6 @@ class BackupJob:
         dest: Path,
         *,
         config_path: Path,
-        self_bin: str,
     ) -> None:
         raise NotImplementedError
 
@@ -400,7 +387,6 @@ class RsyncBackupJob(BackupJob):
         action: BackupAction,
         *,
         config_path: Path,
-        self_bin: str,
     ) -> str:
         commander = RsyncCommands(
             self.remote_host,
@@ -436,7 +422,7 @@ d="$(mktemp -d -p /run clan-destiny-backups.XXXXXX)"
 chmod 700 "$d"
 trap 'rm -rf "$d"' EXIT
 
-CERT="$({self_bin} -c {cfg} interactive-issue-cert {job_name} \\
+CERT="$(clan-destiny-backups -c {cfg} interactive-issue-cert {job_name} \\
     --out-dir "$d")"
 
 export CLAN_DESTINY_BACKUPS_JOB={job_name}
@@ -474,14 +460,13 @@ exit "$rc"
         dest: Path,
         *,
         config_path: Path,
-        self_bin: str,
     ) -> None:
         for action, name in (
             (BackupAction.DUMP, "dump.sh"),
             (BackupAction.RESTORE, "restore.sh"),
         ):
             script = self._render_one_script(
-                action, config_path=config_path, self_bin=self_bin
+                action, config_path=config_path
             )
             path = dest / name
             path.write_text(script)
@@ -613,11 +598,10 @@ exec restic                                 \\
         dest: Path,
         *,
         config_path: Path,
-        self_bin: str,
     ) -> None:
         """Render self-contained restic dump/restore scripts into `dest`,
-        used by `interactive` (§4.4). restic scripts need no cert, config
-        path or program path, so those arguments are unused here."""
+        used by `interactive` (§4.4). restic scripts need no cert or config
+        path, so that argument is unused here."""
         local = Path(self._job.local_path)
         self._write_dump_script(dest, local)
         self._write_restore_script(dest, local)
