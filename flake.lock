@@ -3,11 +3,11 @@
     "advisory-db": {
       "flake": false,
       "locked": {
-        "lastModified": 1781072009,
-        "narHash": "sha256-WhB6bdXmPVmuFPRLFDz2NTdW/oAwni7lmhIXJ3YWRpQ=",
+        "lastModified": 1781704220,
+        "narHash": "sha256-iVS8BzftK5Vu2v/hZggTJgC71JwqJVVAr1mO76rvOTs=",
         "owner": "rustsec",
         "repo": "advisory-db",
-        "rev": "02c8054e58f23460910a494cc1b068752338392e",
+        "rev": "aa90516a25637b1a66c677e86542a03a6261d0f8",
         "type": "github"
       },
       "original": {
@@ -121,11 +121,11 @@
         "rust-analyzer-src": []
       },
       "locked": {
-        "lastModified": 1781086641,
-        "narHash": "sha256-2oBncBeL671Tf6TnYqk36ebkfPHNYPKwz5at8NcrpvI=",
+        "lastModified": 1781694955,
+        "narHash": "sha256-tWhN69ITP44KnE027imGWrf1XgWbAqHLtXsbIMczfsQ=",
         "owner": "nix-community",
         "repo": "fenix",
-        "rev": "640606300f74b4891bfa1a51f5756450f9fdc7f1",
+        "rev": "123d5d73ba5649fc9ca1051f1378ee86c751d1a4",
         "type": "github"
       },
       "original": {
@@ -211,10 +211,10 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1781105376,
-        "narHash": "sha256-smOTe5ihrO+A4mq5xb/iCPwnF/Q8y6tH/D0kr35+CKU=",
+        "lastModified": 1781726188,
+        "narHash": "sha256-S+V5CxgP5QjkWFWxSQ/4dIKF0/6Aw0ui6g1iWhi0kO0=",
         "ref": "nixos-unstable-lo-patches",
-        "rev": "0c35c2e9fe808ab2aa9a99a96584232b84ade922",
+        "rev": "958ba30938e6fa8ce9aec4299e79b11f8cc70660",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/lopter/nixpkgs"
