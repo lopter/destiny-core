@@ -105,8 +105,16 @@ or touching the filesystem.
    else error. Require `config.fqdn == job.remote_host` (this host must be the
    job's remote) — else error. Require `job.type == BackupType.RSYNC` — else
    error.
-6. **Mount check.** `await utils.is_mounted(job.remote_path)`; not mounted →
-   error.
+6. **Endpoint health check.** `await utils.check_path_health(job.remote_path)`
+   returns a `PathHealth`. The path must both exist and live on a mounted
+   filesystem before a transfer is accepted into it (writing into a
+   non-existent or unmounted mountpoint would land on the root filesystem).
+   `PathHealth.MISSING` → error `"Authorization failed: remote_path does not
+   exist"`. `PathHealth.NOT_MOUNTED` → error `"Authorization failed:
+   remote_path is not mounted"`. Existence is checked *before* mountedness
+   because `findmnt --target` exits non-zero for a non-existent path, which
+   would otherwise collapse the two distinct operator-actionable failures
+   into one opaque error.
 7. **Validate the rsync argv** (§3.5) against the job and action. Failure →
    error.
 8. **Exec.** Replace the process with the validated `rsync --server …` argv via

@@ -85,7 +85,8 @@ The mechanism:
 - `sshd-agent` then performs the **real** authorisation in Python: it pins the
   signing CA, maps the client's host key to an fqdn, checks that fqdn owns the
   named job, checks that *this* host is the job's `remote_host`, checks the
-  filesystem is mounted, validates the rsync argv against the job
+  `remote_path` exists and its filesystem is mounted, validates the rsync argv
+  against the job
   (`rrsync`-style, default-deny), and only then `exec`s `rsync --server`.
 
 Consequences that the rest of the spec depends on:

@@ -36,7 +36,8 @@ In the `jobsByName` submodule (`backups.nix:24-92`), add four options of type
 preDumpCommand = mkOption {
   description = ''
     Absolute path to a program run on `localHost` before a dump, after the
-    backup filesystem is confirmed mounted. Its stdout, if non-empty, replaces
+    backup path is confirmed present and its filesystem mounted. Its stdout, if
+    non-empty, replaces
     the path that gets dumped (it must resolve under `localPath` or the job's
     temporary directory). Hooks are ONLY honored on push jobs.
   '';

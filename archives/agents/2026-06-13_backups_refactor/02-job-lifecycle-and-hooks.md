@@ -210,8 +210,9 @@ driven by `BackupAction` and an optional job filter (`--job`, repeatable, §4.1)
 1. Determine the local fqdn from `cfg.fqdn` (not `socket.getfqdn()`).
 2. Select jobs: those with `local_host == cfg.fqdn`, intersected with the
    `--job` set if any were given. An unknown `--job` name is a hard error.
-3. For each selected job: check `is_mounted(job.local_path)` (still
-   `utils.is_mounted`); if unmounted, email a FAILED status and continue.
+3. For each selected job: check `utils.check_path_health(job.local_path)`; if
+   the result is not `PathHealth.OK`, email a FAILED status — reporting whether
+   the path is missing or its filesystem is unmounted — and continue.
 4. `with BackupJob.from_name_and_config(name, cfg) as job:` run
    `job.dump()`/`job.restore()`, email the status with all capture files
    attached (§2.7).

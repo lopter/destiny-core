@@ -156,9 +156,11 @@ exit. Concretely:
   known-hosts-miss branches without minting real certs; and
   `expect(auth_info).parse.and_raise(auth_info.InvalidAuthInfo(...))` for the
   ed25519 branch.
-- Stub `utils.is_mounted` with `expect(utils).is_mounted.and_return(False)` for
-  the mount-failure branch (it is `async`; `dobles` wraps async returns — see
-  §0.4 caveat, validate on the chosen interpreter).
+- Stub the sshd-agent's sync `_check_path_health` wrapper with
+  `expect(command)._check_path_health.and_return(utils.PathHealth.NOT_MOUNTED)`
+  (or `.MISSING`) for the endpoint-failure branches. Stubbing the sync wrapper
+  sidesteps `dobles`' async wrap of `utils.check_path_health`/`utils.is_mounted`
+  (see §0.4 caveat, validate on the chosen interpreter).
 - Feed crafted `SSH_ORIGINAL_COMMAND` strings for the decode-failure and the
   rsync-validation branches (the latter is pure: it can also be unit-tested
   directly against `rsync.validate_server_command`, §7.5).

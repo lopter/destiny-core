@@ -23,8 +23,9 @@ path (lazy load with error filtering, §4.2); for every other subcommand,
 
 Removed: the `dump` **group** with `run`/`is-mounted` subcommands
 (`dump/__init__.py:27-42`). `dump` and `restore` are now direct commands. The
-`is-mounted` CLI command is gone; `utils.is_mounted` stays and is used by §2.6
-and §3.3. `--job` is `multiple=True`; with none given, all local jobs run; with
+`is-mounted` CLI command is gone; `utils.is_mounted` stays, wrapped by
+`utils.check_path_health` (existence + mount), which §2.6 and §3.3 use. `--job`
+is `multiple=True`; with none given, all local jobs run; with
 some given, only those (an unknown name is a hard error, exit 1).
 
 `dump` and `restore` bodies are one-liners delegating to the shared orchestrator
