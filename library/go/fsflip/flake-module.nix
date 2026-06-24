@@ -1,0 +1,28 @@
+{
+  perSystem =
+    { pkgs, ... }:
+    let
+      fsflip = pkgs.callPackage ./package.nix { };
+    in
+    {
+      packages.fsflip = fsflip;
+
+      devShells.fsflip = pkgs.mkShell {
+        packages = [
+          pkgs.go
+          pkgs.gopls
+          pkgs.golangci-lint
+          pkgs.zfs
+        ];
+      };
+
+      # NixOS VM check: a node with a real ZFS pool exercising the activation,
+      # boot and reaper callers. Skipped on platforms NixOS tests don't support.
+      checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        fsflip = import ./nixos-tests.nix { inherit pkgs fsflip; };
+      };
+    };
+
+  # Reminder for the root flake's treefmt block:
+  #   programs.gofmt.enable = true;
+}

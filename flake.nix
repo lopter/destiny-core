@@ -63,6 +63,8 @@
         ./library/python/toolbelt/flake-module.nix
 
         ./library/rust/blogon/flake-module.nix
+
+        ./library/go/fsflip/flake-module.nix
       ];
       systems = [
         "x86_64-linux"
@@ -166,6 +168,8 @@
 
             programs.shellcheck.enable = true;
 
+            programs.gofmt.enable = true;
+
             programs.mypy.enable = true;
             programs.nixfmt.enable = true;
             programs.deadnix.enable = true;
@@ -181,8 +185,8 @@
               let
                 mkConfig = package: {
                   extraPythonPackages = package.nativeBuildInputs ++ [
-                      pkgs.python3Packages.types-pyyaml
-                    ];
+                    pkgs.python3Packages.types-pyyaml
+                  ];
                   options = [
                     "--explicit-package-bases"
                     "--exclude"
@@ -195,8 +199,7 @@
                 "library/python/backups" = mkConfig self'.packages.backups;
                 "library/python/toolbelt" = mkConfig self'.packages.toolbelt;
                 "library/python/monfree" = mkConfig self'.packages.monfree;
-                "library/python/qemu-backup-hooks" =
-                  mkConfig self'.packages.qemu-backup-hooks;
+                "library/python/qemu-backup-hooks" = mkConfig self'.packages.qemu-backup-hooks;
               };
             programs.ruff.check = true;
             programs.ruff.format = true;
