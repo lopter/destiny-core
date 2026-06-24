@@ -93,9 +93,8 @@
               --proc /proc \
               --dev /dev \
               --dev-bind-try /dev/kvm /dev/kvm \
-              --tmpfs /tmp \
               --tmpfs "$HOME" \
-              --bind "$SHARED_CLAUDE_TMP" "$SHARED_CLAUDE_TMP" \
+              --bind "$SHARED_CLAUDE_TMP" /tmp \
               --bind "$HOME/archives/claude" "$HOME/archives/claude" \
               --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
               --bind "$HOME/src" "$HOME/src" \
@@ -104,6 +103,7 @@
               --bind "$HOME/.claude" "$HOME/.claude" \
               --bind "$HOME/.claude.json" "$HOME/.claude.json" \
               --bind "$HOME/.codex" "$HOME/.codex" \
+              --bind-try "$HOME/.local/share/apm" "$HOME/.local/share/apm" \
               --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
               --ro-bind-try "$HOME/.config/direnv" "$HOME/.config/direnv" \
               --ro-bind-try "$HOME/.config/gh" "$HOME/.config/gh" \
