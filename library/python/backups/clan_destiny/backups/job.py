@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 from typing import Self, override
 
-from clan_destiny.backups import config, ssh_ca
+from clan_destiny.backups import config, rsync, ssh_ca
 from clan_destiny.backups.result import BackupResult, ProcessResult
 from clan_destiny.backups.rsync import RsyncCommands
 
@@ -295,24 +295,55 @@ class BackupJob:
                 )
 
 
-class RsyncBackupJob(BackupJob):
+class SshBackupJob(BackupJob):
+    """Shared base for SSH-transport jobs (rsync, zfs), spec §1.2.
+
+    Owns ONLY what rsync and zfs genuinely share: the cert client, the dial
+    target, and the B§3.5 sender helper (the base buys *shared secure
+    transport*, not *shared backup logic*, §0.4 decision 1). ControlMaster
+    machinery lives in `SshChannel` and is used by `ZfsBackupJob` only —
+    `RsyncBackupJob` lets rsync drive its own ssh (§1.2). Abstract: subclasses
+    implement `_dump`/`_restore`/`subject`/`render_interactive_scripts`.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        type: config.BackupType,
+        job: config.BackupJob,
+        ssh_config: config.SSH,
+    ) -> None:
+        super().__init__(name, type, job)
+        assert job.remote_host is not None and job.remote_path is not None
+        self.remote_host = job.remote_host           # the authenticated identity
+        # The SSH connection target (None => dial remote_host); the identity
+        # stays remote_host. See spec-addendum-remote-endpoint.md.
+        self.remote_endpoint = job.remote_endpoint   # dial target, or None
+        self.remote_path = job.remote_path
+        self.direction = job.direction
+        self._ssh = ssh_config
+        self.ssh_ca = ssh_ca.Client(ssh_config)      # JIT cert minting (B§4.3)
+        self.private_key = ssh_config.private_key
+
+    def dial_target(self) -> str:
+        # Connect to the endpoint when set, else the identity; the identity
+        # stays remote_host (spec-addendum-remote-endpoint.md; rsync.py:121).
+        return self.remote_endpoint or self.remote_host
+
+    def server_is_sender(self, action: BackupAction) -> bool:
+        # The B§3.5 matrix, transport-independent (rsync.py:27-36). ZFS reuses
+        # this exact function (§2.5): it is about which *end* sends data.
+        return rsync.server_has_sender(action, self.direction)
+
+
+class RsyncBackupJob(SshBackupJob):
     def __init__(
         self,
         name: str,
         job: config.BackupJob,
         ssh_config: config.SSH,
     ) -> None:
-        super().__init__(name, config.BackupType.RSYNC, job)
-        assert job.remote_host is not None and job.remote_path is not None
-        self.remote_host = job.remote_host
-        self.remote_path = job.remote_path
-        # The SSH connection target (None => dial remote_host); the identity
-        # stays remote_host. See spec-addendum-remote-endpoint.md.
-        self.remote_endpoint = job.remote_endpoint
-        self.direction = job.direction
-        self._ssh = ssh_config
-        self.ssh_ca = ssh_ca.Client(ssh_config)
-        self.private_key = ssh_config.private_key
+        super().__init__(name, config.BackupType.RSYNC, job, ssh_config)
 
     @override
     def _dump(self, local_path: Path) -> None:

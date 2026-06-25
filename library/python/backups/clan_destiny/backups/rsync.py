@@ -90,6 +90,10 @@ class RsyncCommands:
         # SSH_ORIGINAL_COMMAND.
         ssh_cmd = [
             "ssh",
+            # Hermetic: read no ssh_config so ambient root config cannot
+            # silently redirect the connection (§1.4.3). Passed in the same
+            # combined-string style as the other options the rsh string splits.
+            "-F none",
             "-o BatchMode=yes",
             "-o Compression=no",
             "-o ControlMaster=no",
