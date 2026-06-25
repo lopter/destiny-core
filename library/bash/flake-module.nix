@@ -96,6 +96,7 @@
               --tmpfs "$HOME" \
               --bind "$SHARED_CLAUDE_TMP" /tmp \
               --bind "$HOME/archives/claude" "$HOME/archives/claude" \
+              --bind "$HOME/archives/projs" "$HOME/archives/projs" \
               --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
               --bind "$HOME/src" "$HOME/src" \
               --bind "$HOME/projs" "$HOME/projs" \
