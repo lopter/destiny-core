@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from pathlib import Path
 
 
@@ -44,55 +44,123 @@ async def check_path_health(filepath: Path) -> PathHealth:
     return PathHealth.OK
 
 
+def _is_ancestor_or_equal(target: str, path: str) -> bool:
+    # A path-boundary-aware prefix test so `/stash` matches `/stash/x` but NOT
+    # `/stashed` (§3.3): equal, the root, or a `/`-delimited ancestor.
+    if target == path:
+        return True
+    if target == "/":
+        return path.startswith("/")
+    return path.startswith(target + "/")
+
+
+def declared_mountpoints(
+    fstab_targets: Iterable[str],
+    zfs_mountpoints: Iterable[str],
+) -> set[str]:
+    """The set of paths that *should* host a filesystem (§3.3): fstab targets ∪
+    ZFS dataset mountpoints, dropping the non-path `none`/`legacy`/`-` values ZFS
+    reports for datasets with no mountpoint."""
+    declared = set(fstab_targets)
+    for mountpoint in zfs_mountpoints:
+        if mountpoint and mountpoint not in ("none", "legacy", "-"):
+            declared.add(mountpoint)
+    return declared
+
+
+def endpoint_is_mounted(
+    path: str,
+    *,
+    fstab_targets: Iterable[str],
+    zfs_mountpoints: Iterable[str],
+    live_mount: str | None,
+) -> bool:
+    """The pure mount-detection policy (§3.3), fed the three enumerations so it
+    is unit-testable without `findmnt` or a real pool.
+
+    The endpoint is mounted iff the DEEPEST declared mountpoint at or above
+    `path` equals the `live_mount` that actually backs it; a declared mountpoint
+    sitting BETWEEN the path and the nearest live mount means its filesystem is
+    absent and a write would leak onto the parent (the not-mounted case)."""
+    declared = declared_mountpoints(fstab_targets, zfs_mountpoints)
+    candidates = [t for t in declared if _is_ancestor_or_equal(t, path)]
+    if not candidates:
+        return False
+    deepest = max(candidates, key=len)
+    return deepest == live_mount
+
+
+async def _findmnt_targets(*args: str) -> tuple[int, list[str], str]:
+    cmd = ["findmnt", "--json", *args]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    out, err = await proc.communicate()
+    rc = proc.returncode if proc.returncode is not None else -1
+    out_s, err_s = out.decode(), err.decode()
+    # `findmnt --target` exits non-zero with no error when the path is on no
+    # mount it knows; `--fstab` failing is a real fault. The caller distinguishes
+    # by inspecting the rc; here we only surface a stderr-bearing failure.
+    if rc != 0 and err_s:
+        raise subprocess.CalledProcessError(rc, cmd, out_s, err_s)
+    if not out_s.strip():
+        return rc, [], err_s
+    entries = json.loads(out_s).get("filesystems", [])
+    return rc, [entry["target"] for entry in entries], err_s
+
+
+async def _zfs_mountpoints() -> list[str]:
+    # Enumerate ZFS dataset mountpoints. Conditional on the `zfs` CLI being
+    # present (the `useZfs` build flag, §5.4): a zfs-free host has no `zfs`
+    # binary, so FileNotFoundError degrades to fstab-only (correct — it has no
+    # ZFS mounts). A `zfs` that IS present but exits non-zero is a genuine
+    # pool/transport fault and is a HARD error, never silently degraded.
+    cmd = ["zfs", "list", "-H", "-o", "mountpoint"]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+    except FileNotFoundError:
+        return []
+    out, err = await proc.communicate()
+    rc = proc.returncode if proc.returncode is not None else -1
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd, out.decode(), err.decode())
+    return [line for line in out.decode().splitlines() if line]
+
+
 async def is_mounted(filepath: Path) -> bool:
-    """Returns True if the filesystem where ``filepath`` resides is mounted."""
+    """Returns True if the filesystem where ``filepath`` resides is mounted.
+
+    ZFS-aware (§3.3): a backup endpoint's filesystem may be a ZFS dataset mounted
+    via its `mountpoint` property, which never appears in `/etc/fstab`. So the
+    declared-mountpoint set is the union of fstab targets and `zfs list`
+    mountpoints, and the decision is the pure `endpoint_is_mounted` policy.
+    """
 
     # XXX: this only works on Linux for now:
 
     filepath = Path(os.path.realpath(str(filepath)))
     if not filepath.is_dir():
         filepath = filepath.parent
+    path = str(filepath)
 
-    fstab_cmd = ["findmnt", "--json", "--fstab"]
-    fstab_proc_f = asyncio.create_subprocess_exec(
-        *fstab_cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    mtab_cmd = ["findmnt", "--json", "--target", str(filepath)]
-    mtab_proc_f = asyncio.create_subprocess_exec(
-        *mtab_cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    fstab_proc = await fstab_proc_f
-    mtab_proc = await mtab_proc_f
-    fstab_out, fstab_err = (
-        buf.decode() for buf in await fstab_proc.communicate()
-    )
-    mtab_out, mtab_err = (buf.decode() for buf in await mtab_proc.communicate())
-    fstab_rc = await fstab_proc.wait()
-    mtab_rc = await mtab_proc.wait()
-    if fstab_rc != 0 or len(fstab_err):
-        raise subprocess.CalledProcessError(
-            fstab_rc, fstab_cmd, fstab_out, fstab_err
+    # Run the three enumerations concurrently (they are independent processes).
+    (_, fstab_targets, _), (_, live_targets, _), zfs_mountpoints = (
+        await asyncio.gather(
+            _findmnt_targets("--fstab"),
+            _findmnt_targets("--target", path),
+            _zfs_mountpoints(),
         )
-    if mtab_rc or len(mtab_err):
-        raise subprocess.CalledProcessError(
-            mtab_rc, mtab_cmd, mtab_out, mtab_err
-        )
-
-    fstab_entries = json.loads(fstab_out)["filesystems"]
-    mtab_entries = json.loads(mtab_out)["filesystems"]
-
-    file_fs = ""
-    for mntent in fstab_entries:
-        target = mntent["target"]
-        if str(filepath).startswith(target):
-            if len(target) > len(file_fs):
-                file_fs = target
-
-    return file_fs in (mntent["target"] for mntent in mtab_entries)
+    )
+    # `findmnt --target` reports the single live mount backing the path.
+    live_mount = live_targets[0] if live_targets else None
+    return endpoint_is_mounted(
+        path,
+        fstab_targets=fstab_targets,
+        zfs_mountpoints=zfs_mountpoints,
+        live_mount=live_mount,
+    )
 
 
 @contextlib.contextmanager

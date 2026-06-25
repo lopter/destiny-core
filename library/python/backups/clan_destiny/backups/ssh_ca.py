@@ -34,7 +34,13 @@ class Client:
             adapter = TLSAdapter(cfg.ca.tls_server_name, cfg.ca.tls_cacert)
             session.mount("https://", adapter)
 
-        self._vault: hvac.Client = hvac.Client(url=cfg.ca.addr, session=session)
+        # Bound every OpenBao request so a black-holed/unreachable server cannot
+        # hang the AppRole login (and thus the orchestrator) unbounded — the
+        # network analogue of the SSH ConnectTimeout (§1.4). A per-job wall-clock
+        # timeout (orchestrator §2.9) is the coarser backstop above this.
+        self._vault: hvac.Client = hvac.Client(
+            url=cfg.ca.addr, session=session, timeout=30
+        )
         self._vault.auth.approle.login(
             cfg.ca.role_id_path.read_text(),
             cfg.ca.secret_id_path.read_text(),
