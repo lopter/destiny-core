@@ -26,7 +26,14 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import IO, Self
+
+# What subprocess.Popen accepts for stdin/stdout/stderr: a redirection constant
+# (subprocess.PIPE/DEVNULL are ints), an open file object (the gzip-capture pipe
+# or another process's pipe, §2.4), or None (inherit). The skeleton typed these
+# `int | None`, but the §2.4 pipeline must pass file objects, so widen to the
+# real subprocess redirection type.
+_Redirect = int | IO[bytes] | None
 
 
 class SshChannel:
@@ -142,9 +149,9 @@ class SshChannel:
         self,
         request_marker: str,
         *,
-        stdin: int | None,
-        stdout: int | None,
-        stderr: int | None,
+        stdin: _Redirect,
+        stdout: _Redirect,
+        stderr: _Redirect,
     ) -> subprocess.Popen[bytes]:
         """Open one session channel carrying `request_marker` as its command.
 

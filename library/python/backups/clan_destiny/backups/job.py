@@ -7,6 +7,7 @@ pre-hook stdout path resolution + containment, exit-code translation) lives
 here; per-type transfer knowledge lives in the subclasses.
 """
 
+import datetime
 import errno
 import gzip
 import logging
@@ -15,12 +16,14 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 
 from pathlib import Path
 from typing import Self, override
 
-from clan_destiny.backups import config, rsync, ssh_ca
+from clan_destiny.backups import config, rsync, ssh_ca, zfs
+from clan_destiny.backups.channel import SshChannel
 from clan_destiny.backups.result import BackupResult, ProcessResult
 from clan_destiny.backups.rsync import RsyncCommands
 
@@ -69,6 +72,18 @@ class BackupJob:
             assert job.remote_path is not None
             assert cfg.ssh is not None
             return RsyncBackupJob(name, job, cfg.ssh)
+        if job.type == config.BackupType.ZFS:
+            assert cfg.ssh is not None
+            # ZfsBackupJob needs the global fqdn (for the §2.2 sync-snap name)
+            # and the global sync-snap prefix (§4.6), neither of which lives on
+            # the per-job config — thread them from the Config here.
+            return ZfsBackupJob(
+                name,
+                job,
+                cfg.ssh,
+                fqdn=cfg.fqdn,
+                sync_snap_prefix=cfg.zfs.sync_snap_prefix,
+            )
         if job.type == config.BackupType.RESTIC_B2:
             assert cfg.restic is not None
             return ResticB2BackupJob(name, job, cfg.restic)
@@ -502,6 +517,608 @@ exit "$rc"
             path = dest / name
             path.write_text(script)
             path.chmod(0o750)
+
+
+def _newest_snapshot(
+    snapshots: tuple[zfs.Snapshot, ...],
+) -> zfs.Snapshot | None:
+    # The createtxg-newest snapshot (receiver-assigned, unspoofable order, §2.1).
+    return max(snapshots, key=lambda s: s.createtxg) if snapshots else None
+
+
+def _wait_pipeline(
+    sender: "subprocess.Popen[bytes]",
+    receiver: "subprocess.Popen[bytes]",
+) -> tuple[int, int]:
+    """Wait for both ends of a §2.4 transfer pipeline; on ANY exception (e.g. a
+    JobTimeout SIGALRM landing on a blocking `.wait()`, §2.9) kill BOTH so a
+    stuck `zfs send`/`receive` is not left running before the unwind (the
+    systemd KillMode=control-group is the unit-level backstop). Returns
+    (send_rc, recv_rc)."""
+    try:
+        recv_rc = receiver.wait()
+        send_rc = sender.wait()
+    except BaseException:
+        for proc in (sender, receiver):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        raise
+    return send_rc, recv_rc
+
+
+class ZfsBackupJob(SshBackupJob):
+    """ZFS replication over the locked-down SSH transport (spec §2).
+
+    Drives the §2.3-§2.7 algorithm (snapshot inventory, GUID matching,
+    full/incremental/resume, the client pipeline, in-band GFS retention) over a
+    single SshChannel (§1.4) and one minted cert (§1.5). restore-pull is refused
+    client-side (§2.5.3). The orchestrator's per-job isolation, wall-clock
+    timeout and per-dataset flock live OUTSIDE this class (§2.9).
+    """
+
+    def __init__(
+        self,
+        name: str,
+        job: config.BackupJob,
+        ssh_config: config.SSH,
+        *,
+        fqdn: str,
+        sync_snap_prefix: str,
+    ) -> None:
+        super().__init__(name, config.BackupType.ZFS, job, ssh_config)
+        self.raw = job.zfs_raw_send
+        # The authoritative local fqdn (B§1.2) and the fleet-wide sync-snap
+        # prefix (§4.6): both come from the Config, not the per-job block, so
+        # from_name_and_config threads them in (§2.2 names sync snapshots
+        # `<prefix><fqdn>:<ts>`; §2.5.1 prunes by the prefix).
+        self._fqdn = fqdn
+        self._sync_snap_prefix = sync_snap_prefix
+
+    # ---- BackupJob extension points -------------------------------------
+
+    @override
+    def _dump(self, local_path: Path) -> None:
+        self._replicate(BackupAction.DUMP, local_path)
+
+    @override
+    def _restore(self, local_path: Path) -> None:
+        self._replicate(BackupAction.RESTORE, local_path)
+
+    @override
+    def subject(self, status: str) -> str:
+        return (
+            f"{self.type.value} backup job #{self.name} {status} "
+            f"({self.direction.value} by {self._fqdn})"
+        )
+
+    @override
+    def render_interactive_scripts(
+        self,
+        dest: Path,
+        *,
+        config_path: Path,
+    ) -> None:
+        for action, name in (
+            (BackupAction.DUMP, "dump.sh"),
+            (BackupAction.RESTORE, "restore.sh"),
+        ):
+            script = self._render_one_script(action, config_path=config_path)
+            path = dest / name
+            path.write_text(script)
+            path.chmod(0o750)
+
+    def _render_one_script(
+        self,
+        action: BackupAction,
+        *,
+        config_path: Path,
+    ) -> str:
+        # zfs replication chooses its strategy (full/incremental/resume) from
+        # the live snapshot inventory at run time, so — unlike the rsync script
+        # — there is no static pipeline to edit; the script delegates to the
+        # production path for the single job (developer convenience, §2.8; not
+        # on the security-critical path, which is `_replicate`).
+        cfg = shlex.quote(str(config_path))
+        job_name = shlex.quote(self.name)
+        verb = "dump" if action is BackupAction.DUMP else "restore"
+        return f"""#!/bin/sh
+set -eu
+exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
+"""
+
+    # ---- the algorithm (§2.3-§2.7) --------------------------------------
+
+    def local_dataset_ready(self, action: BackupAction) -> bool:
+        """Type-aware readiness for the orchestrator preflight (§2.8).
+
+        The local-dataset analogue of rsync's path health check. When the
+        client is the data SENDER (dump-push), the live source dataset must
+        already exist; when the client is the RECEIVER (dump-pull bootstrap,
+        restore-push after a loss), the leaf is created by the local
+        `zfs receive`, so only its PARENT need exist — mirroring the agent's
+        op-aware readiness (§3.3) so a first-ever backup/restore can bootstrap.
+        """
+        dataset = self._job.local_path
+        if self.server_is_sender(action):
+            return zfs.parent_exists(dataset)
+        return zfs.dataset_exists(dataset)
+
+    def _replicate(self, action: BackupAction, local_path: Path) -> None:
+        """Drive §2.3-§2.7 over one SshChannel and one minted cert.
+
+        `local_path` is the local DATASET name. A pre-hook stdout path override
+        is rejected for zfs (§2.8): a hook cannot redirect a dataset send.
+        """
+        assert self._result is not None
+
+        # restore-pull is unsupported (§2.5.3). Refuse client-side; the agent
+        # ALSO rejects a recv on a restore (defense in depth). Pull jobs back up
+        # but cannot be restored through this tool.
+        if (
+            action == BackupAction.RESTORE
+            and self.direction == config.BackupDirection.PULL
+        ):
+            self._log_failure(
+                "restore is not supported for zfs pull jobs "
+                "(restore-pull is unsupported)"
+            )
+            return
+
+        configured = self._job.local_path
+        if str(local_path) != configured:
+            self._log_failure(
+                "pre-hook path override is not supported for zfs jobs"
+            )
+            return
+
+        # One cert for the whole job; it need only be valid at CONNECTION time
+        # (§1.5). zfs send -c already compresses, so disable SSH compression
+        # (§1.4.3); SshChannel itself stays backend-agnostic.
+        with (
+            self.ssh_ca.issue_cert(
+                f"{self._fqdn}-{action.value}-{self.name}"
+            ) as cert,
+            SshChannel(
+                dial_target=self.dial_target(),
+                identity_files=[self.private_key, cert],
+                ssh_options=["-o", "Compression=no"],
+            ) as chan,
+            self._result.run.tmp_capture_files(),
+        ):
+            server_sends = self.server_is_sender(action)
+
+            # dump-push creates a fresh sync snapshot locally (§2.5.1 step 1) so
+            # the send fixes a consistent point; it becomes the newest local
+            # snapshot and thus the transfer target. The other served cells
+            # replicate an existing snapshot (§2.5.2/§2.5.3).
+            sync_short: str | None = None
+            if action is BackupAction.DUMP and not server_sends:
+                sync_short = self._create_sync_snapshot()
+                if sync_short is None:
+                    return  # failure already logged
+
+            # Inventory both ends (snapshots + dataset-level resume token,
+            # §2.1/§2.6). The end the client does not own is reached via the
+            # `list` op (§3.3); an absent remote dataset (first run) parses to an
+            # empty inventory (the bootstrap signal, §2.3).
+            local_inv = zfs.DatasetInventory.from_zfs_list(
+                self._zfs_list_local(), pinned_dataset=configured
+            )
+            remote_inv = zfs.DatasetInventory.from_zfs_list(
+                self._run_list(chan, action), pinned_dataset=self.remote_path
+            )
+
+            ok = self._run_transfer(
+                chan, action, server_sends, local_inv, remote_inv,
+                target_short=sync_short,
+            )
+
+            # In-band retention — ONLY after a SUCCESSFUL dump (§2.7); a failed
+            # dump never prunes, so history is preserved while backups are
+            # broken. Restore never prunes.
+            if ok and action is BackupAction.DUMP:
+                if not server_sends and sync_short is not None:
+                    # dump-push: prune old local source sync snapshots (§2.5.1
+                    # step 5), keeping the just-sent one (the next incr base).
+                    self._prune_local_source_sync_snaps(sync_short)
+                self._apply_retention(chan, server_sends)
+
+    # ---- per-cell mechanics ---------------------------------------------
+
+    def _run_transfer(
+        self,
+        chan: SshChannel,
+        action: BackupAction,
+        server_sends: bool,
+        local_inv: zfs.DatasetInventory,
+        remote_inv: zfs.DatasetInventory,
+        *,
+        target_short: str | None = None,
+    ) -> bool:
+        """Choose the strategy (§2.3) and move the data (§2.4). Emits one
+        `strategy=...` line per transfer to the run log AND stderr before the
+        data moves (§2.3). On a resume that does NOT reach the target, a second
+        (incremental) transfer follows with its own line — so a resume→catch-up
+        run legitimately logs two lines, one per transfer. `target_short` pins
+        the dump-push target to the sync snapshot we created (else a foreign
+        snapshotter racing a higher createtxg in could be sent instead). Returns
+        True on success."""
+        assert self._result is not None
+        run = self._result.run
+
+        # Source = the end holding the data to send; dest = the receiver.
+        if server_sends:  # dump-pull, restore-push: the server is the source
+            source_inv, dest_inv = remote_inv, local_inv
+        else:  # dump-push: the local client is the source
+            source_inv, dest_inv = local_inv, remote_inv
+
+        # 1. Resume first if the receiver left an interrupted-receive token
+        #    (§2.3 step 1, §2.6), then re-evaluate against refreshed inventories.
+        if dest_inv.resume_token is not None:
+            self._log_strategy("resume")
+            rc = self._send_resume(
+                chan, action, server_sends, dest_inv.resume_token
+            )
+            run.returncode = rc
+            if rc != 0:
+                return False
+            local_inv = zfs.DatasetInventory.from_zfs_list(
+                self._zfs_list_local(), pinned_dataset=self._job.local_path
+            )
+            remote_inv = zfs.DatasetInventory.from_zfs_list(
+                self._run_list(chan, action), pinned_dataset=self.remote_path
+            )
+            source_inv, dest_inv = (
+                (remote_inv, local_inv)
+                if server_sends
+                else (local_inv, remote_inv)
+            )
+
+        # 2. The target snapshot of the source. For dump-push it is EXACTLY the
+        #    sync snapshot we created (§2.5.1) — never the createtxg-newest, which
+        #    a foreign snapshotter (sanoid) could win by creating a higher-txg
+        #    snapshot between our `zfs snapshot` and our `zfs list`. For
+        #    dump-pull/restore-push it is the server's latest existing snapshot.
+        if target_short is not None:
+            target = next(
+                (s for s in source_inv.snapshots if s.short == target_short),
+                None,
+            )
+        else:
+            target = _newest_snapshot(source_inv.snapshots)
+        if target is None:
+            self._log_failure(
+                "no snapshot available to replicate (the source has none); a "
+                "pull dump needs the server to be snapshotting its own data"
+            )
+            return False
+
+        # Already on the destination (e.g. the resume reached it) => done.
+        if any(s.guid == target.guid for s in dest_inv.snapshots):
+            run.returncode = 0
+            return True
+
+        # 3. Strategy: incremental from the most-recent-common (§2.3 step 2),
+        #    else a full send into an empty destination (step 3), else REFUSE —
+        #    never destroy — on divergent histories (step 4).
+        common = source_inv.most_recent_common(dest_inv)
+        if common is not None:
+            self._log_strategy("incremental")
+        elif not dest_inv.snapshots:
+            self._log_strategy("full")
+        else:
+            self._log_failure(
+                "cowardly refusing: the source and destination have diverged "
+                "(no common snapshot); reconcile by hand"
+            )
+            return False
+
+        # 4. Move the data (§2.4). For a dump-pull local receive, stamp the
+        #    just-received snapshot with the CLIENT's clock (symmetric to the
+        #    server's stamp on dump-push, §2.5.2/§2.7); t0 is captured at
+        #    receive-start.
+        t0 = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        base_short = common.short if common is not None else None
+        rc = self._send_snapshot(
+            chan, action, server_sends, target.short, base_short
+        )
+        run.returncode = rc
+        if rc != 0:
+            return False
+        if server_sends and action is BackupAction.DUMP:
+            self._stamp_local_received(target.short, t0)
+        return True
+
+    # ---- inventory + op plumbing ----------------------------------------
+
+    def _zfs_list_local(self) -> str:
+        # Local inventory of the job's local dataset. An absent dataset (a
+        # dump-pull first run) exits non-zero with empty stdout, which parses to
+        # an empty inventory (the bootstrap signal, §2.3).
+        proc = subprocess.run(
+            zfs.list_argv(self._job.local_path),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.stdout
+
+    def _run_list(self, chan: SshChannel, action: BackupAction) -> str:
+        # The `list` op. The agent returns exit 0 + EMPTY stdout when the leaf is
+        # absent (the positive bootstrap signal, §3.3), so this returns "" for an
+        # absent dataset; it RAISES on any non-zero exit (surfacing stderr) so a
+        # transient failure is never silently read as an empty inventory.
+        marker = zfs.ZfsListRequest(
+            job_name=self.name, action=action.value
+        ).encode()
+        proc = chan.popen(
+            marker,
+            stdin=None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        out, err = proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"`list` op for {self.remote_path} failed: "
+                f"{err.decode(errors='replace').strip()}"
+            )
+        return out.decode()
+
+    def _create_sync_snapshot(self) -> str | None:
+        # The §2.2 sync snapshot, named `<prefix><fqdn>:<YYYYMMDDThhmmssZ>` with
+        # the timestamp generated in UTC (never naive local time). Returns the
+        # short name, or None on failure (logged).
+        assert self._result is not None
+        ts = datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y%m%dT%H%M%SZ"
+        )
+        short = f"{self._sync_snap_prefix}{self._fqdn}:{ts}"
+        rc = subprocess.call(
+            ["zfs", "snapshot", f"{self._job.local_path}@{short}"],
+            stdout=subprocess.DEVNULL,
+            stderr=self._result.run.stderr,
+        )
+        if rc != 0:
+            self._log_failure(
+                f"could not create the sync snapshot "
+                f"{self._job.local_path}@{short}"
+            )
+            return None
+        return short
+
+    def _send_snapshot(
+        self,
+        chan: SshChannel,
+        action: BackupAction,
+        server_sends: bool,
+        target_short: str,
+        base_short: str | None,
+    ) -> int:
+        # The §2.4 transfer of one snapshot. `zfs send` always carries -c, plus
+        # -w iff raw and -i @<base> iff incremental.
+        if server_sends:  # server runs `zfs send`, the client receives locally
+            marker = zfs.ZfsSendRequest(
+                job_name=self.name,
+                action=action.value,
+                target=target_short,
+                base=base_short,
+                raw=self.raw,
+            ).encode()
+            return self._pipe_op_send_to_local(
+                chan, marker, is_backup_receive=action is BackupAction.DUMP
+            )
+        # client (local) runs `zfs send`, the server receives via the recv op
+        send_argv = ["zfs", "send", "-c"]
+        if self.raw:
+            send_argv.append("-w")
+        if base_short is not None:
+            send_argv += ["-i", f"@{base_short}"]
+        send_argv.append(f"{self._job.local_path}@{target_short}")
+        recv_marker = zfs.ZfsRecvRequest(
+            job_name=self.name, action="dump"
+        ).encode()
+        return self._pipe_local_send_to_op(chan, send_argv, recv_marker)
+
+    def _send_resume(
+        self,
+        chan: SshChannel,
+        action: BackupAction,
+        server_sends: bool,
+        token: str,
+    ) -> int:
+        # The resume send carries ONLY the token (§2.6). When the server sends,
+        # the agent re-pins the token server-side (§3.6) before streaming; when
+        # the client sends (dump-push), the `zfs send -t` runs locally against
+        # the client's own source — no agent re-pin needed.
+        if server_sends:
+            marker = zfs.ZfsSendRequest(
+                job_name=self.name, action=action.value, resume_token=token
+            ).encode()
+            return self._pipe_op_send_to_local(
+                chan, marker, is_backup_receive=action is BackupAction.DUMP
+            )
+        send_argv = ["zfs", "send", "-t", token]
+        recv_marker = zfs.ZfsRecvRequest(
+            job_name=self.name, action="dump"
+        ).encode()
+        return self._pipe_local_send_to_op(chan, send_argv, recv_marker)
+
+    def _pipe_local_send_to_op(
+        self,
+        chan: SshChannel,
+        send_argv: list[str],
+        recv_marker: str,
+    ) -> int:
+        # dump-push: local `zfs send` -> the server `recv` op (append-only).
+        assert self._result is not None
+        run = self._result.run
+        sender = subprocess.Popen(
+            send_argv, stdout=subprocess.PIPE, stderr=run.stderr
+        )
+        assert sender.stdout is not None
+        try:
+            receiver = chan.popen(
+                recv_marker,
+                stdin=sender.stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=run.stderr,
+            )
+        finally:
+            # Close our copy of the read end so the receiver sees EOF when the
+            # sender finishes (only the receiver's dup then remains).
+            sender.stdout.close()
+        send_rc, recv_rc = _wait_pipeline(sender, receiver)
+        return send_rc or recv_rc
+
+    def _pipe_op_send_to_local(
+        self,
+        chan: SshChannel,
+        send_marker: str,
+        *,
+        is_backup_receive: bool,
+    ) -> int:
+        # dump-pull / restore-push: the server `send` op -> a local `zfs
+        # receive`. A dump-pull receive writes a BACKUP dataset, hardened
+        # append-only + read-only; a restore-push receive writes the client's
+        # own LIVE dataset, so it overwrites divergence with -F (§2.4).
+        assert self._result is not None
+        run = self._result.run
+        if is_backup_receive:
+            recv_argv = [
+                "zfs", "receive", "-s", "-u",
+                "-o", "readonly=on", "-o", "canmount=noauto",
+                # Strip the trusted-time namespace from the stream (safety #1):
+                # a compromised server could `zfs send -p` a forged received_at
+                # on the source snapshot/dataset; `-x` keeps RECEIVED_AT_PROP
+                # authoritative-by-construction so only our local stamp writes it.
+                # NOT on the restore-push live-dataset receive below (not a backup,
+                # not retention-bucketed).
+                "-x", zfs.RECEIVED_AT_PROP,
+                self._job.local_path,
+            ]
+        else:
+            recv_argv = ["zfs", "receive", "-s", "-F", self._job.local_path]
+        sender = chan.popen(
+            send_marker,
+            stdin=None,
+            stdout=subprocess.PIPE,
+            stderr=run.stderr,
+        )
+        assert sender.stdout is not None
+        try:
+            receiver = subprocess.Popen(
+                recv_argv,
+                stdin=sender.stdout,
+                stdout=run.stdout,
+                stderr=run.stderr,
+            )
+        finally:
+            sender.stdout.close()
+        send_rc, recv_rc = _wait_pipeline(sender, receiver)
+        return send_rc or recv_rc
+
+    def _log_strategy(self, strategy: str) -> None:
+        # Exactly one fixed, grep-able token per transfer (§2.3), to BOTH the run
+        # log and stderr (the VM resume test greps stderr for `strategy=resume`).
+        assert self._result is not None
+        line = f"strategy={strategy}"
+        self._result.log.append(line)
+        print(f"clan-destiny-backups: {line}", file=sys.stderr)
+
+    def _stamp_local_received(self, short: str, t0: int) -> None:
+        # dump-pull stamps the just-received snapshot with the CLIENT's clock at
+        # receive-start (§2.5.2/§2.7); a failed stamp is a warning, not a failure
+        # (an unstamped snapshot is kept by select_for_retention).
+        assert self._result is not None
+        rc = subprocess.call(
+            zfs.received_at_set_argv(self._job.local_path, short, t0),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if rc != 0:
+            self._result.log.append(
+                f"WARNING: could not stamp received_at on {short!r} "
+                f"(backup OK; retention will keep it)"
+            )
+
+    # ---- retention (§2.7) -----------------------------------------------
+
+    def _prune_local_source_sync_snaps(self, keep_short: str) -> None:
+        # dump-push step 5 (§2.5.1): destroy old `<sync_snap_prefix>*` snapshots
+        # on the local SOURCE except the just-sent one (the next incremental
+        # base). Local-only, prefix-scoped; never touches foreign snapshots. A
+        # prune failure is a warning, never a job failure (§2.7).
+        assert self._result is not None
+        inv = zfs.DatasetInventory.from_zfs_list(
+            self._zfs_list_local(), pinned_dataset=self._job.local_path
+        )
+        evict = [
+            s.short
+            for s in inv.snapshots
+            if s.short.startswith(self._sync_snap_prefix)
+            and s.short != keep_short
+        ]
+        if evict and subprocess.call(
+            zfs.retention_destroy_argv(self._job.local_path, evict),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ):
+            self._result.log.append(
+                "WARNING: pruning local source sync snapshots failed (backup OK)"
+            )
+
+    def _apply_retention(self, chan: SshChannel, server_sends: bool) -> None:
+        """Backup retention is always performed by whichever host OWNS the backup
+        copy (§2.7), driven by the job's GFS policy (count-based, no wall clock).
+        A None policy keeps everything. A prune failure is a WARNING, never a job
+        failure: the data is already backed up, so we leave the run return code
+        at the transfer's own result (§2.7)."""
+        assert self._result is not None
+        policy = self._job.zfs_retention
+        if policy is None:  # keep everything — no pruning configured (§4.3.1)
+            return
+        if not server_sends:  # dump-push: the server owns the backup dataset
+            proc = chan.popen(
+                zfs.ZfsRetentionRequest(
+                    job_name=self.name, action="dump"
+                ).encode(),
+                stdin=None,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            _, err = proc.communicate()
+            if proc.returncode != 0:
+                self._result.log.append(
+                    "WARNING: retention prune failed (backup OK): "
+                    + err.decode(errors="replace").strip()
+                )
+            return
+        # dump-pull: the client owns the local backup dataset — local prune over
+        # ALL its snapshots (replicas of the server's; no tool prefix), so
+        # name_prefix=None. The agent path stays prefix-scoped (§2.7).
+        inv = zfs.DatasetInventory.from_zfs_list(
+            self._zfs_list_local(), pinned_dataset=self._job.local_path
+        )
+        evicted = zfs.select_for_retention(
+            inv.snapshots,
+            keep_last=policy.keep_last,
+            keep_daily=policy.keep_daily,
+            keep_weekly=policy.keep_weekly,
+            keep_monthly=policy.keep_monthly,
+            keep_yearly=policy.keep_yearly,
+            name_prefix=None,
+        )
+        if evicted and subprocess.call(
+            zfs.retention_destroy_argv(
+                self._job.local_path, [s.short for s in evicted]
+            )
+        ):
+            self._result.log.append(
+                "WARNING: local retention prune failed (backup OK)"
+            )
 
 
 class ResticB2BackupJob(BackupJob):

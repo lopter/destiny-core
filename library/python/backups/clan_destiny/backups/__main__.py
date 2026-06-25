@@ -11,7 +11,7 @@ from clan_destiny.backups import config, interactive, orchestrator
 from clan_destiny.backups import sshd_agent
 
 
-@click.group(help="Dump and restore backups using rsync or restic.")
+@click.group(help="Dump and restore backups using rsync, zfs, or restic.")
 @click.option(
     "--config-path",
     "-c",

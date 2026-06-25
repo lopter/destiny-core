@@ -15,9 +15,14 @@ import shlex
 from collections.abc import Iterable
 from pathlib import Path
 
-from clan_destiny.backups import config
+from clan_destiny.backups import config, protocol
 
-REQUEST_PREFIX = "clan-destiny-backups-request:"
+# The marker prefix and the `{jobName, action}` head decoder are shared with
+# the zfs backend via the leaf `protocol` module (§3.2); re-exported here so
+# existing callers (and tests) keep using `rsync.REQUEST_PREFIX` /
+# `rsync.decode_request`.
+REQUEST_PREFIX = protocol.REQUEST_PREFIX
+decode_request = protocol.decode_head
 
 
 class RsyncValidationError(Exception):
@@ -43,23 +48,6 @@ def encode_request(job_name: str, action: config.BackupAction) -> str:
     )
     body = base64.urlsafe_b64encode(payload.encode()).decode("ascii")
     return REQUEST_PREFIX + body
-
-
-def decode_request(marker: str) -> tuple[str, str]:
-    """Returns (job_name, action_value); raises ValueError on any shape
-    problem (bad prefix, bad base64, wrong object shape, unknown action)."""
-    if not marker.startswith(REQUEST_PREFIX):
-        raise ValueError("missing request prefix")
-    try:
-        raw = base64.urlsafe_b64decode(marker[len(REQUEST_PREFIX) :].encode())
-        obj = json.loads(raw)
-    except (ValueError, json.JSONDecodeError) as ex:
-        raise ValueError(f"undecodable request marker: {ex}") from ex
-    match obj:
-        case {"jobName": str(job_name), "action": ("dump" | "restore") as a}:
-            return job_name, a
-        case _:
-            raise ValueError("malformed request object")
 
 
 class RsyncCommands:
