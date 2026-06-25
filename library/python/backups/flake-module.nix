@@ -3,51 +3,15 @@
   perSystem =
     { pkgs, lib, ... }:
     let
-      runtimeTools = with pkgs; [
-        gzip
-        openssh
-        restic
-        rsync
-        util-linux # findmnt
-      ];
-      mkBackups =
-        ps:
-        ps.buildPythonPackage {
-          pname = "backups";
-          version = "0.0.1";
-          src = ./.;
-          pyproject = true;
-
-          build-system = [ ps.setuptools ];
-
-          nativeBuildInputs = [ pkgs.makeWrapper ];
-
-          dependencies = with ps; [
-            click
-            hvac
-            pydantic
-            requests
-          ];
-
-          nativeCheckInputs = runtimeTools ++ [
-            pkgs.openbao
-
-            ps.dobles
-            ps.pytest
-            # ps.types-hvac
-            ps.types-requests
-          ];
-
-          makeWrapperArgs = [
-            "--prefix PATH : ${lib.makeBinPath runtimeTools}"
-            # The wrapped script bakes its deps into sys.path via
-            # site.addsitedir, so it never needs PYTHONPATH; clear any
-            # inherited value so it can't inject/shadow modules at runtime.
-            "--unset PYTHONPATH"
-          ];
-        };
+      # callPackage wraps the function in makeOverridable, so
+      # `backups.override { useZfs = …; }` works — that is the contract the
+      # clan-destiny module depends on (§5.4). The platform-aware default keeps
+      # the bare aarch64-darwin package output evaluating (`zfs` is Linux-only);
+      # the module refines `useZfs` per Linux host.
+      backups = pkgs.callPackage ./package.nix {
+        useZfs = pkgs.stdenv.hostPlatform.isLinux;
+      };
       pythonPkgs = pkgs.python3Packages;
-      backups = mkBackups pythonPkgs;
     in
     {
       apps.backups.type = "app";
