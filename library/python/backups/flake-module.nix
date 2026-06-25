@@ -18,8 +18,26 @@
       apps.backups.program = "${backups}/bin/clan-destiny-backups";
 
       checks = {
+        # Two SEPARATE checks (§7.4/§7.5): the rsync test is the regression guard
+        # proving the RsyncBackupJob -> SshBackupJob refactor changed nothing, and
+        # must stay green WITHOUT any ZFS provisioning on its node. The OpenBao +
+        # SSH-CA bring-up is shared in source (nixos-test-common.nix).
         rsync-dump-restore = pkgs.testers.runNixOSTest (
-          import ./nixos-test.nix {
+          import ./nixos-test-rsync.nix {
+            inherit
+              self
+              pkgs
+              lib
+              ;
+            # The §7.5 regression baseline is a NON-ZFS host (§5.4): it must use a
+            # zfs-free package so the agent's ZFS-aware is_mounted finds no `zfs`
+            # binary and degrades to fstab-only (a `zfs` present without a loaded
+            # module — as on this node — is a hard error by design, §3.3).
+            backups = backups.override { useZfs = false; };
+          }
+        );
+        zfs-dump-restore = pkgs.testers.runNixOSTest (
+          import ./nixos-test-zfs.nix {
             inherit
               self
               pkgs

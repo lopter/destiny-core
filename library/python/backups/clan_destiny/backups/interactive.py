@@ -91,8 +91,10 @@ def interactive_issue_cert(
     if job is None:
         click.echo(f"Job {job_name} not found", err=True)
         sys.exit(1)
-    if job.type != config.BackupType.RSYNC:
-        click.echo(f"Job {job_name} is not an rsync job", err=True)
+    # Both SSH-transport backends (rsync, zfs) mint a cert here; only restic-b2
+    # (no SSH transport) has nothing to issue.
+    if job.type not in (config.BackupType.RSYNC, config.BackupType.ZFS):
+        click.echo(f"Job {job_name} is not an SSH-transport (rsync/zfs) job", err=True)
         sys.exit(1)
     assert cfg.ssh is not None
 
