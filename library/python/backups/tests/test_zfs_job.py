@@ -6,6 +6,7 @@ zfs readiness seams are stubbed so no `zfs` runs.
 """
 
 import dobles  # type: ignore[import-untyped]
+import pytest
 
 from pathlib import Path
 
@@ -61,28 +62,54 @@ def _zfs_job(
 # --------------------------------------------------------------------------- #
 
 
-def test_local_ready_dump_push_checks_leaf(tmp_path: Path) -> None:
-    job = _zfs_job(tmp_path, BackupDirection.PUSH)  # client is the SENDER
-    dobles.expect(zfs).dataset_exists.with_args("tank/source").and_return(
-        True
-    ).once()
-    dobles.expect(zfs).parent_exists.never()
-    assert job.local_dataset_ready(BackupAction.DUMP) is True
+# One readiness case selector fans out across the job's direction, the seam
+# stubbing (which seam is consulted, with the other proven untouched) and the
+# expected readiness verdict.
+@pytest.fixture(params=("push-present", "pull-present", "push-missing"))
+def ready_case(request: pytest.FixtureRequest) -> str:
+    return request.param
 
 
-def test_local_ready_dump_pull_checks_parent(tmp_path: Path) -> None:
-    job = _zfs_job(tmp_path, BackupDirection.PULL)  # client is the RECEIVER
-    dobles.expect(zfs).parent_exists.with_args("tank/source").and_return(
-        True
-    ).once()
-    dobles.expect(zfs).dataset_exists.never()
-    assert job.local_dataset_ready(BackupAction.DUMP) is True
+@pytest.fixture
+def ready_job(tmp_path: Path, ready_case: str) -> job_mod.ZfsBackupJob:
+    direction = (
+        BackupDirection.PULL
+        if ready_case == "pull-present"
+        else BackupDirection.PUSH
+    )
+    return _zfs_job(tmp_path, direction)
 
 
-def test_local_ready_dump_push_missing_source(tmp_path: Path) -> None:
-    job = _zfs_job(tmp_path, BackupDirection.PUSH)
-    dobles.allow(zfs).dataset_exists.and_return(False)
-    assert job.local_dataset_ready(BackupAction.DUMP) is False
+@pytest.fixture
+def arrange_readiness(ready_case: str) -> None:
+    if ready_case == "push-present":
+        # client is the SENDER -> the leaf source dataset itself must exist.
+        dobles.expect(zfs).dataset_exists.with_args("tank/source").and_return(
+            True
+        ).once()
+        dobles.expect(zfs).parent_exists.never()
+    elif ready_case == "pull-present":
+        # client is the RECEIVER -> only the parent must exist, so a bootstrap
+        # (the leaf does not yet exist locally) is not blocked.
+        dobles.expect(zfs).parent_exists.with_args("tank/source").and_return(
+            True
+        ).once()
+        dobles.expect(zfs).dataset_exists.never()
+    else:  # push-missing
+        dobles.allow(zfs).dataset_exists.and_return(False)
+
+
+@pytest.fixture
+def expected_ready(ready_case: str) -> bool:
+    return ready_case != "push-missing"
+
+
+def test_local_dataset_ready_consults_the_op_correct_seam(
+    ready_job: job_mod.ZfsBackupJob,
+    arrange_readiness: None,
+    expected_ready: bool,
+) -> None:
+    assert ready_job.local_dataset_ready(BackupAction.DUMP) is expected_ready
 
 
 # --------------------------------------------------------------------------- #

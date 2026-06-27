@@ -2,8 +2,10 @@
 
 import os
 import subprocess
+import tempfile
 
 import dobles  # type: ignore[import-untyped]
+import pytest
 
 from pathlib import Path
 
@@ -40,36 +42,47 @@ def test_lock_name_maps_at_and_other_specials() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _ctl_dir(with_socket: bool) -> Path:
-    run_dir = Path(os.environ["CLAN_DESTINY_BACKUPS_RUNDIR"])
-    import tempfile
+# One case axis (the ControlMaster's state) fans out across the dir layout,
+# the `ssh -O check` probe stub and the survival expectation.
+@pytest.fixture(params=("dead-master", "live-master", "socketless"))
+def sweep_case(request: pytest.FixtureRequest) -> str:
+    return request.param
 
+
+@pytest.fixture
+def ctl_dir(sweep_case: str) -> Path:
+    run_dir = Path(os.environ["CLAN_DESTINY_BACKUPS_RUNDIR"])
     d = Path(tempfile.mkdtemp(prefix="clan-destiny-backups-ctl", dir=run_dir))
-    if with_socket:
+    if sweep_case != "socketless":
         (d / "ctl.sock").write_text("")  # a stand-in for the control socket
     return d
 
 
-def test_sweep_reaps_a_dead_master(monkeypatch: object) -> None:
-    d = _ctl_dir(with_socket=True)
-    # `ssh -O check` non-zero => dead master => `-O exit` + rmtree.
-    dobles.allow(subprocess).call.and_return(1)
+@pytest.fixture
+def ssh_probe(sweep_case: str) -> None:
+    if sweep_case == "dead-master":
+        # `ssh -O check` non-zero => dead master => `-O exit` + rmtree.
+        dobles.allow(subprocess).call.and_return(1)
+    elif sweep_case == "live-master":
+        # `ssh -O check` 0 => alive (a concurrent run) => left untouched.
+        dobles.allow(subprocess).call.and_return(0)
+    else:
+        # A socketless dir (mid-setup or a pre-socket crash) is not a live
+        # credential, so the sweep never even probes it with `ssh -O check`.
+        dobles.expect(subprocess).call.never()
+
+
+@pytest.fixture
+def expected_survives(sweep_case: str) -> bool:
+    # Only a provably-dead master's dir is reaped; a live master or a
+    # socketless dir must be left untouched (it may be a concurrent run).
+    return sweep_case != "dead-master"
+
+
+def test_sweep_reaps_only_provably_dead_masters(
+    ctl_dir: Path,
+    ssh_probe: None,
+    expected_survives: bool,
+) -> None:
     orchestrator._sweep_stale_masters()
-    assert not d.exists()
-
-
-def test_sweep_keeps_a_live_master() -> None:
-    d = _ctl_dir(with_socket=True)
-    # `ssh -O check` 0 => alive (a concurrent run) => left untouched.
-    dobles.allow(subprocess).call.and_return(0)
-    orchestrator._sweep_stale_masters()
-    assert d.exists()
-
-
-def test_sweep_leaves_socketless_dir_untouched() -> None:
-    # A dir without a socket (mid-setup or a pre-socket crash) is not a live
-    # credential and must not be wiped (it may be a concurrent run setting up).
-    d = _ctl_dir(with_socket=False)
-    dobles.expect(subprocess).call.never()  # no ssh probe at all
-    orchestrator._sweep_stale_masters()
-    assert d.exists()
+    assert ctl_dir.exists() is expected_survives

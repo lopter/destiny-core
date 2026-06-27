@@ -9,6 +9,7 @@ import base64
 import pytest
 
 from pathlib import Path
+from typing import NamedTuple
 
 from clan_destiny.backups import rsync
 from clan_destiny.backups.config import BackupAction, BackupDirection
@@ -16,19 +17,30 @@ from clan_destiny.backups.config import BackupAction, BackupDirection
 DUMP, RESTORE = BackupAction.DUMP, BackupAction.RESTORE
 PUSH, PULL = BackupDirection.PUSH, BackupDirection.PULL
 MATRIX = [(DUMP, PUSH), (DUMP, PULL), (RESTORE, PUSH), (RESTORE, PULL)]
+MATRIX_IDS = ["dump-push", "dump-pull", "restore-push", "restore-pull"]
 
 # A representative, build-/negotiation-dependent server short-option cluster.
 SHORT = "-logDtpAXrSe.iLsfCIvu"
 
 
+class SenderCase(NamedTuple):
+    action: BackupAction
+    direction: BackupDirection
+    expected: bool
+
+
+_SENDER_CASES: dict[str, SenderCase] = {
+    "dump-push": SenderCase(DUMP, PUSH, False),
+    "dump-pull": SenderCase(DUMP, PULL, True),
+    "restore-push": SenderCase(RESTORE, PUSH, True),
+    "restore-pull": SenderCase(RESTORE, PULL, False),
+}
+
+
 @pytest.mark.parametrize(
     "action,direction,expected",
-    [
-        (DUMP, PUSH, False),
-        (DUMP, PULL, True),
-        (RESTORE, PUSH, True),
-        (RESTORE, PULL, False),
-    ],
+    tuple(_SENDER_CASES.values()),
+    ids=tuple(_SENDER_CASES),
 )
 def test_server_has_sender_matrix(
     action: BackupAction,
@@ -38,7 +50,7 @@ def test_server_has_sender_matrix(
     assert rsync.server_has_sender(action, direction) is expected
 
 
-@pytest.mark.parametrize("action,direction", MATRIX)
+@pytest.mark.parametrize("action,direction", MATRIX, ids=MATRIX_IDS)
 def test_request_marker_roundtrip(
     action: BackupAction,
     direction: BackupDirection,
@@ -50,19 +62,19 @@ def test_request_marker_roundtrip(
     assert act == action.value
 
 
+_TAMPERED_MARKERS: dict[str, str] = {
+    "no-prefix-colon": "clan-destiny-backups-request",
+    "wrong-prefix": "wrong-prefix:" + base64.urlsafe_b64encode(b"{}").decode(),
+    "bad-base64": rsync.REQUEST_PREFIX + "!!!not-base64!!!",
+    "no-action": rsync.REQUEST_PREFIX
+    + base64.urlsafe_b64encode(b'{"jobName":"x"}').decode(),
+    "bad-action": rsync.REQUEST_PREFIX
+    + base64.urlsafe_b64encode(b'{"jobName":"x","action":"frob"}').decode(),
+}
+
+
 @pytest.mark.parametrize(
-    "marker",
-    [
-        "clan-destiny-backups-request",  # no prefix colon
-        "wrong-prefix:" + base64.urlsafe_b64encode(b"{}").decode(),
-        rsync.REQUEST_PREFIX + "!!!not-base64!!!",  # bad base64
-        rsync.REQUEST_PREFIX
-        + base64.urlsafe_b64encode(b'{"jobName":"x"}').decode(),  # no action
-        rsync.REQUEST_PREFIX
-        + base64.urlsafe_b64encode(
-            b'{"jobName":"x","action":"frob"}'
-        ).decode(),  # bad action
-    ],
+    "marker", tuple(_TAMPERED_MARKERS.values()), ids=tuple(_TAMPERED_MARKERS)
 )
 def test_decode_request_rejects_tampering(marker: str) -> None:
     with pytest.raises(ValueError):
@@ -79,7 +91,7 @@ def _server_argv(
     return head + [SHORT] + (extra or []) + [".", path]
 
 
-@pytest.mark.parametrize("action,direction", MATRIX)
+@pytest.mark.parametrize("action,direction", MATRIX, ids=MATRIX_IDS)
 def test_validate_accepts_each_matrix_cell(
     action: BackupAction,
     direction: BackupDirection,
@@ -128,6 +140,8 @@ def test_validate_rejects_path_outside_job() -> None:
         "--foo",
         "-e",
     ],
+    ids=["rsync-path", "files-from", "log-file", "link-dest", "temp-dir",
+         "config", "bwlimit-nonnumeric", "unknown-long", "dash-e"],
 )
 def test_validate_rejects_dangerous_or_unknown_options(bad: str) -> None:
     argv = _server_argv(sender=False, path="/d", extra=[bad])
@@ -147,6 +161,8 @@ def test_validate_rejects_dangerous_or_unknown_options(bad: str) -> None:
         "--bwlimit=1000",
         "--compress-level=3",
     ],
+    ids=["numeric-ids", "new-compress", "delete", "sparse", "bwlimit",
+         "compress-level"],
 )
 def test_validate_accepts_allowlisted_tuning(ok: str) -> None:
     argv = _server_argv(sender=False, path="/d", extra=[ok])
@@ -205,7 +221,7 @@ def test_endpoint_does_not_change_identity_marker() -> None:
     assert marker in a and marker in b
 
 
-@pytest.mark.parametrize("action,direction", MATRIX)
+@pytest.mark.parametrize("action,direction", MATRIX, ids=MATRIX_IDS)
 def test_endpoint_none_is_byte_identical(
     action: BackupAction,
     direction: BackupDirection,

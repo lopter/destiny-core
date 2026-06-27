@@ -4,51 +4,392 @@ doubles.
 Covers: fqdn is required; hooks are push-only (§1.3); ssh is required
 whenever the host is an rsync client OR server (§1.6); restic required for
 local B2 jobs.
+
+One table for every model (BackupJob, Config, ZfsSettings, OpenBao), grouped by
+comment banner. A case is `build` + `expected`; `build` returns the model under
+test typed as `object` because the value is discarded — a case asserts only
+whether *construction* raises / warns, never on the built value (that would
+test pydantic, not our validators). Behaviour the code actually derives is
+covered by the remote_endpoint tests at the end.
+
+The parametrized `case` fixture feeds two aliased fixtures the test takes as
+arguments — a `validate` thunk (the deferred construction) and an
+`expected_outcome` — so the body reads `with expected_outcome: validate()`.
 """
 
+import contextlib
+import functools
 import json
 
 import pydantic
 import pytest
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from clan_destiny.backups import config
 
 FQDN = "host.kalessin.fr"
 
+# The `expected` slot of every case: pytest.raises(...) for a reject,
+# pytest.warns(...) for the zfs-pull warning, contextlib.nullcontext() for a
+# valid build. The entered value is never bound (no `as`), so this union only
+# pins the closed set of outcomes. RaisesExc and WarningsRecorder are public
+# pytest exports; pytest.warns returns a WarningsChecker, a WarningsRecorder
+# subclass, so the public base covers it without a private import.
+type ExpectedOutcome = (
+    pytest.RaisesExc[BaseException]
+    | pytest.WarningsRecorder
+    | contextlib.nullcontext[None]
+)
 
-def _rsync_job(
-    *,
-    local_host: str,
-    remote_host: str,
-    direction: config.BackupDirection = config.BackupDirection.PUSH,
-    **hooks: str,
-) -> config.BackupJob:
-    fields: dict[str, object] = {
-        "type": config.BackupType.RSYNC,
-        "direction": direction,
-        "local_host": local_host,
-        "local_path": "/srv/data",
-        "remote_host": remote_host,
-        "remote_path": "/backups/data",
-        **hooks,
-    }
-    return config.BackupJob.model_validate(fields)
-
-
-def test_config_requires_fqdn() -> None:
-    with pytest.raises(pydantic.ValidationError):
-        config.Config(jobs_by_name={})  # type: ignore[call-arg]
+# Builds the model under test; the result is discarded — a case asserts only on
+# whether *construction* raises / warns, never on the built value. Typed
+# `object` (not Any): every model-returning builder is assignable to it by
+# return covariance, and `object` stays sound where `Any` would not.
+type ModelBuilder = Callable[[Path], object]
 
 
-def test_hooks_allowed_on_push() -> None:
-    job = _rsync_job(
-        local_host=FQDN,
-        remote_host="peer.kalessin.fr",
-        pre_dump_command="/nix/store/x/bin/pre",
-    )
-    assert job.pre_dump_command == "/nix/store/x/bin/pre"
+@dataclass(frozen=True)
+class Case:
+    build: ModelBuilder
+    expected: ExpectedOutcome
+
+
+_CASES: dict[str, Case] = {
+    # ----- BackupJob: field validators + validate_job_requirements --------- #
+    # Push + a hook is accepted (the positive counterpart to the pull reject).
+    "hooks-allowed-on-push": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN,
+            remote_host="peer.kalessin.fr",
+            pre_dump_command="/nix/store/x/bin/pre",
+        ),
+        expected=contextlib.nullcontext(),
+    ),
+    "hooks-rejected-on-pull": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN,
+            remote_host="peer.kalessin.fr",
+            direction=config.BackupDirection.PULL,
+            post_restore_command="/nix/store/x/bin/post",
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="hooks are only supported on push",
+        ),
+    ),
+    # Field-level (not cross-field) validator on the hook path.
+    "hook-path-must-be-absolute": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN,
+            remote_host="peer.kalessin.fr",
+            pre_dump_command="relative/path",
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="path must be absolute"
+        ),
+    ),
+    "local-host-required": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host="", remote_host="peer.kalessin.fr"
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="local_host is required"
+        ),
+    ),
+    "rsync-remote-host-required": Case(
+        build=lambda _tmp: _rsync_job(local_host=FQDN, remote_host=""),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="remote_host is required for rsync jobs",
+        ),
+    ),
+    "rsync-remote-path-required": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN, remote_host="peer.kalessin.fr", remote_path=""
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="remote_path is required for rsync jobs",
+        ),
+    ),
+    "rsync-paths-must-be-absolute": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN,
+            remote_host="peer.kalessin.fr",
+            local_path="relative/path",
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="rsync local_path/remote_path must be absolute",
+        ),
+    ),
+    "zfs-remote-host-required": Case(
+        build=lambda _tmp: _zfs_job(local_host=FQDN, remote_host=""),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="remote_host is required for zfs jobs",
+        ),
+    ),
+    "zfs-remote-path-required": Case(
+        build=lambda _tmp: _zfs_job(local_host=FQDN, remote_path=""),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="remote_path is required for zfs jobs",
+        ),
+    ),
+    "zfs-paths-must-be-dataset-names": Case(
+        build=lambda _tmp: _zfs_job(
+            local_host=FQDN, local_path="/not/a/dataset"
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="zfs local_path/remote_path must be dataset names",
+        ),
+    ),
+    "restic-retention-required": Case(
+        build=lambda _tmp: _b2_job(local_host=FQDN, retention=""),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="retention is required for restic-b2 jobs",
+        ),
+    ),
+    "restic-push-only": Case(
+        build=lambda _tmp: _b2_job(
+            local_host=FQDN, direction=config.BackupDirection.PULL
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="restic-b2 jobs only support push direction",
+        ),
+    ),
+    "restic-local-path-must-be-absolute": Case(
+        build=lambda _tmp: _b2_job(local_host=FQDN, local_path="relative"),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="restic local_path must be absolute",
+        ),
+    ),
+    "zfs-raw-send-only-for-zfs": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN,
+            remote_host="peer.kalessin.fr",
+            zfs_raw_send=True,
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="zfsRawSend is only valid for zfs jobs",
+        ),
+    ),
+    "zfs-retention-only-for-zfs": Case(
+        build=lambda _tmp: _rsync_job(
+            local_host=FQDN,
+            remote_host="peer.kalessin.fr",
+            zfs_retention=config.ZfsRetention(),
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="zfsRetention is only valid for zfs jobs",
+        ),
+    ),
+    "retention-string-is-restic-only": Case(
+        build=lambda _tmp: _zfs_job(local_host=FQDN, retention="6m"),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="is only valid for restic-b2 jobs",
+        ),
+    ),
+    # ----- Config: validate_config_requirements ---------------------------- #
+    "requires-fqdn": Case(
+        build=lambda _tmp: config.Config(  # type: ignore[call-arg]
+            jobs_by_name={}
+        ),
+        expected=pytest.raises(pydantic.ValidationError),
+    ),
+    "ssh-required-when-host-is-client": Case(
+        # local_host == fqdn -> this host is the client -> ssh is required.
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "j": _rsync_job(
+                    local_host=FQDN, remote_host="peer.kalessin.fr"
+                )
+            },
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="ssh config is missing"
+        ),
+    ),
+    "ssh-required-when-host-is-server": Case(
+        # remote_host == fqdn -> this host is the server (runs sshd-agent) ->
+        # ssh is required even with no LOCAL job (the §1.6 gap fix).
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "j": _rsync_job(
+                    local_host="peer.kalessin.fr", remote_host=FQDN
+                )
+            },
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="ssh config is missing"
+        ),
+    ),
+    "ssh-not-required-when-host-uninvolved": Case(
+        # Neither client nor server for the only rsync job -> ssh may be None,
+        # so construction is accepted.
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "j": _rsync_job(
+                    local_host="a.kalessin.fr", remote_host="b.kalessin.fr"
+                )
+            },
+        ),
+        expected=contextlib.nullcontext(),
+    ),
+    "restic-required-for-local-b2": Case(
+        build=lambda tmp: config.Config(
+            fqdn=FQDN,
+            restic=None,
+            jobs_by_name={
+                "b": _b2_job(local_host=FQDN, password_path=_write_pw(tmp))
+            },
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="restic config is missing"
+        ),
+    ),
+    "password-required-for-local-b2": Case(
+        # local_host == fqdn -> this host owns the B2 job -> a password file is
+        # required (strict where it matters: the ashpool case).
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            restic=None,
+            jobs_by_name={"b": _b2_job(local_host=FQDN)},
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="runs on this host but has no password file",
+        ),
+    ),
+    "password-not-required-for-non-local-b2": Case(
+        # local_host != fqdn -> this host does not own the B2 job; the
+        # fleet-wide jobsByName still carries it, but construction is accepted
+        # here (the wintermute case that carries ashpool's B2 jobs).
+        build=lambda _tmp: config.Config(
+            fqdn="wks-sfo-wintermute.kalessin.fr",
+            restic=None,
+            jobs_by_name={
+                "certbot_on_b2": _b2_job(
+                    local_host="nsrv-sfo-ashpool.kalessin.fr"
+                )
+            },
+        ),
+        expected=contextlib.nullcontext(),
+    ),
+    "zfs-targets-must-be-unique": Case(
+        # Two zfs jobs sharing (remote_host, remote_path) would interleave
+        # streams onto one backup dataset; rejected fleet-wide (§2.3/§4.4).
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "a": _zfs_job(local_host="a.kalessin.fr"),
+                "b": _zfs_job(local_host="b.kalessin.fr"),
+            },
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="backup datasets must be unique",
+        ),
+    ),
+    "ssh-required-counts-a-zfs-job": Case(
+        # A zfs job involving this host requires ssh too (not just rsync, §4.4).
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={"j": _zfs_job(local_host=FQDN)},
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="ssh config is missing"
+        ),
+    ),
+    "warn-on-zfs-pull": Case(
+        # restore-pull is unsupported; the validator WARNS (not errors — a
+        # dump-pull is valid) so it surfaces in validate-config (§2.5.3).
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "j": _zfs_job(
+                    local_host="other.kalessin.fr",
+                    direction=config.BackupDirection.PULL,
+                )
+            },
+        ),
+        expected=pytest.warns(UserWarning, match="restore is unsupported"),
+    ),
+    # ----- ZfsSettings: sync_snap_prefix field validators ------------------ #
+    "sync-snap-prefix-charset": Case(
+        build=lambda _tmp: config.ZfsSettings(sync_snap_prefix="bad prefix:"),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="sync_snap_prefix must be leading-alnum",
+        ),
+    ),
+    "sync-snap-prefix-too-long": Case(
+        build=lambda _tmp: config.ZfsSettings(
+            sync_snap_prefix="a" * 40 + ":"
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="sync_snap_prefix is too long"
+        ),
+    ),
+    # ----- OpenBao: TLS-server-name derivation field validator ------------- #
+    "openbao-tls-server-name-underivable": Case(
+        build=lambda tmp: _openbao(tmp, addr=""),
+        expected=pytest.raises(
+            pydantic.ValidationError, match="cannot be derived from addr"
+        ),
+    ),
+}
+
+
+@pytest.fixture(params=tuple(_CASES.values()), ids=tuple(_CASES))
+def case(request: pytest.FixtureRequest) -> Case:
+    return request.param
+
+
+@pytest.fixture
+def validate(case: Case, tmp_path: Path) -> Callable[[], object]:
+    return functools.partial(case.build, tmp_path)
+
+
+@pytest.fixture
+def expected_outcome(case: Case) -> ExpectedOutcome:
+    return case.expected
+
+
+def test_config_validation(
+    validate: Callable[[], object],
+    expected_outcome: ExpectedOutcome,
+) -> None:
+    with expected_outcome:
+        validate()
+
+
+# ========================================================================== #
+# remote_endpoint — field default + camelCase (de)serialization
+# (addendum: spec-addendum-remote-endpoint.md). These DO assert derived
+# behaviour (the alias the Nix module's JSON relies on), so they are real
+# positive tests rather than the framework-echoing kind we dropped.
+# ========================================================================== #
 
 
 def test_remote_endpoint_defaults_none() -> None:
@@ -85,117 +426,90 @@ def test_remote_endpoint_camel_case_roundtrip() -> None:
     )
 
 
-def test_hooks_rejected_on_pull() -> None:
-    with pytest.raises(
-        pydantic.ValidationError, match="hooks are only supported on push"
-    ):
-        _rsync_job(
-            local_host=FQDN,
-            remote_host="peer.kalessin.fr",
-            direction=config.BackupDirection.PULL,
-            post_restore_command="/nix/store/x/bin/post",
-        )
+# --------------------------------------------------------------------------- #
+# Construction helpers — each returns one concrete model, so a case only has to
+# spell out the field that trips (or satisfies) the validator under test. Kept
+# at the bottom; the `build` lambdas above reference them lazily (resolved when
+# a test runs, not at import), so definition order is free. Only the two
+# helpers that create on-disk files for `FilePath` fields consume tmp_path
+# (`_write_pw` for the B2 password, `_openbao` for the role/secret-id files);
+# every other case ignores it as `_tmp`.
+# --------------------------------------------------------------------------- #
 
 
-def test_ssh_required_when_host_is_rsync_client() -> None:
-    # local_host == fqdn -> this host is the client -> ssh is required.
-    with pytest.raises(pydantic.ValidationError, match="ssh config is missing"):
-        config.Config(
-            fqdn=FQDN,
-            ssh=None,
-            jobs_by_name={
-                "j": _rsync_job(local_host=FQDN, remote_host="peer.kalessin.fr")
-            },
-        )
+def _rsync_job(
+    *,
+    local_host: str,
+    remote_host: str,
+    direction: config.BackupDirection = config.BackupDirection.PUSH,
+    **overrides: object,
+) -> config.BackupJob:
+    fields: dict[str, object] = {
+        "type": config.BackupType.RSYNC,
+        "direction": direction,
+        "local_host": local_host,
+        "local_path": "/srv/data",
+        "remote_host": remote_host,
+        "remote_path": "/backups/data",
+        **overrides,
+    }
+    return config.BackupJob.model_validate(fields)
 
 
-def test_ssh_required_when_host_is_rsync_server() -> None:
-    # remote_host == fqdn -> this host is the server (runs sshd-agent) -> ssh
-    # is required even though there is no LOCAL job (the §1.6 gap fix).
-    with pytest.raises(pydantic.ValidationError, match="ssh config is missing"):
-        config.Config(
-            fqdn=FQDN,
-            ssh=None,
-            jobs_by_name={
-                "j": _rsync_job(local_host="peer.kalessin.fr", remote_host=FQDN)
-            },
-        )
-
-
-def test_ssh_not_required_when_host_uninvolved() -> None:
-    # Neither client nor server for the only rsync job -> ssh may be None.
-    cfg = config.Config(
-        fqdn=FQDN,
-        ssh=None,
-        jobs_by_name={
-            "j": _rsync_job(
-                local_host="a.kalessin.fr", remote_host="b.kalessin.fr"
-            )
-        },
-    )
-    assert cfg.ssh is None
-
-
-def test_restic_required_for_local_b2_job(tmp_path: Path) -> None:
-    pw = tmp_path / "pw"
-    pw.write_text("secret")  # password_path is a FilePath; it must exist.
-    with pytest.raises(
-        pydantic.ValidationError, match="restic config is missing"
-    ):
-        config.Config(
-            fqdn=FQDN,
-            restic=None,
-            jobs_by_name={
-                "b": config.BackupJob(
-                    type=config.BackupType.RESTIC_B2,
-                    direction=config.BackupDirection.PUSH,
-                    local_host=FQDN,
-                    local_path="/srv/db",
-                    retention="6m",
-                    password_path=pw,
-                )
-            },
-        )
+def _zfs_job(
+    *,
+    local_host: str,
+    direction: config.BackupDirection = config.BackupDirection.PUSH,
+    **overrides: object,
+) -> config.BackupJob:
+    fields: dict[str, object] = {
+        "type": config.BackupType.ZFS,
+        "direction": direction,
+        "local_host": local_host,
+        "local_path": "tank/source",
+        "remote_host": "peer.kalessin.fr",
+        "remote_path": "tank/backup",
+        **overrides,
+    }
+    return config.BackupJob.model_validate(fields)
 
 
 def _b2_job(
-    *, local_host: str, password_path: Path | None = None
+    *,
+    local_host: str,
+    direction: config.BackupDirection = config.BackupDirection.PUSH,
+    local_path: str = "/srv/db",
+    retention: str = "6m",
+    password_path: Path | None = None,
 ) -> config.BackupJob:
     return config.BackupJob(
         type=config.BackupType.RESTIC_B2,
-        direction=config.BackupDirection.PUSH,
+        direction=direction,
         local_host=local_host,
-        local_path="/srv/db",
-        retention="6m",
+        local_path=local_path,
+        retention=retention,
         password_path=password_path,
     )
 
 
-def test_password_required_for_local_b2_job() -> None:
-    # local_host == fqdn -> this host owns the B2 job -> a password file is
-    # required (strict where it matters: the ashpool case).
-    with pytest.raises(
-        pydantic.ValidationError,
-        match="runs on this host but has no password file",
-    ):
-        config.Config(
-            fqdn=FQDN,
-            restic=None,
-            jobs_by_name={"b": _b2_job(local_host=FQDN)},
-        )
-
-
-def test_password_not_required_for_non_local_b2_job() -> None:
-    # local_host != fqdn -> this host does not own the B2 job, and the B2
-    # password is the owner's per-machine secret. The fleet-wide jobsByName
-    # still carries it, but validation must pass here (the wintermute case
-    # that carries ashpool's B2 jobs). No restic block needed either, since
-    # no B2 job is local.
-    cfg = config.Config(
-        fqdn="wks-sfo-wintermute.kalessin.fr",
-        restic=None,
-        jobs_by_name={
-            "certbot_on_b2": _b2_job(local_host="nsrv-sfo-ashpool.kalessin.fr")
-        },
+def _openbao(
+    tmp_path: Path, *, addr: str = "https://vault.test:8200"
+) -> config.OpenBao:
+    role_id = tmp_path / "role_id"
+    role_id.write_text("r")
+    secret_id = tmp_path / "secret_id"
+    secret_id.write_text("s")
+    return config.OpenBao(
+        addr=addr,
+        role_id_path=role_id,
+        secret_id_path=secret_id,
+        engine_path="ssh-backups-ca",
+        signer_role="sshd-agent",
+        public_key_path="/abs/ca.pub",
     )
-    assert cfg.jobs_by_name["certbot_on_b2"].password_path is None
+
+
+def _write_pw(tmp_path: Path) -> Path:
+    pw = tmp_path / "pw"
+    pw.write_text("secret")  # password_path is a FilePath; it must exist.
+    return pw

@@ -82,83 +82,104 @@ def _invoke(cfg: config.Config, env: dict[str, str]) -> Result:
     return CliRunner().invoke(command_mod.sshd_agent, [], obj=cfg, env=env)
 
 
-def test_rejects_non_ed25519(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    expect(auth_info).parse.and_raise(auth_info.InvalidAuthInfo("nope")).once()
+# Every error branch has the same shape — a Config+env where the happy path
+# WOULD pass, then ONE collaborator (or a tampered env) firing the branch —
+# so the case selector fans out across a `world` (args), an `arrange_rejection`
+# (the doubled-collaborator/env result) and an `expected_stderr` (expected).
+@pytest.fixture
+def world(tmp_path: Path) -> tuple[config.Config, dict[str, str]]:
+    return _world(tmp_path)
+
+
+@pytest.fixture(
+    params=(
+        "non-ed25519",
+        "foreign-ca",
+        "unknown-host-key",
+        "undecodable-request",
+        "unmounted-remote-path",
+        "missing-remote-path",
+        "bad-rsync-argv",
+    ),
+)
+def reject_case(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
+@pytest.fixture
+def arrange_rejection(
+    reject_case: str,
+    world: tuple[config.Config, dict[str, str]],
+) -> None:
+    """Stub the one collaborator (or tamper the env) that fires `reject_case`."""
+    _, env = world
+    if reject_case == "non-ed25519":
+        expect(auth_info).parse.and_raise(
+            auth_info.InvalidAuthInfo("nope")
+        ).once()
+    elif reject_case == "foreign-ca":
+        expect(auth_info).parse.and_return(
+            auth_info.CertAuthInfo(HOST_BODY, "WRONGCA")
+        ).once()
+    elif reject_case == "unknown-host-key":
+        expect(auth_info).parse.and_return(
+            auth_info.CertAuthInfo("UNKNOWN", CA_BODY)
+        ).once()
+    elif reject_case == "undecodable-request":
+        env["SSH_ORIGINAL_COMMAND"] = "garbage-marker --server -loge. . /d"
+        expect(auth_info).parse.and_return(GOOD).once()
+    elif reject_case == "unmounted-remote-path":
+        expect(auth_info).parse.and_return(GOOD).once()
+        expect(command_mod)._check_path_health.and_return(
+            utils.PathHealth.NOT_MOUNTED
+        ).once()
+    elif reject_case == "missing-remote-path":
+        expect(auth_info).parse.and_return(GOOD).once()
+        expect(command_mod)._check_path_health.and_return(
+            utils.PathHealth.MISSING
+        ).once()
+    elif reject_case == "bad-rsync-argv":
+        # push-dump must NOT carry --sender; this fails argv validation, which
+        # runs only after a healthy path check, so OK must be returned here.
+        marker = rsync_mod.encode_request("job1", config.BackupAction.DUMP)
+        env["SSH_ORIGINAL_COMMAND"] = f"{marker} --server --sender -loge. . /d"
+        expect(auth_info).parse.and_return(GOOD).once()
+        expect(command_mod)._check_path_health.and_return(
+            utils.PathHealth.OK
+        ).once()
+    else:  # pragma: no cover - guards an unhandled case label
+        raise AssertionError(reject_case)
+
+
+@pytest.fixture
+def expected_stderr(reject_case: str) -> str:
+    return {
+        "non-ed25519": "only ed25519 host public key are supported",
+        "foreign-ca": "certificates can only be signed by the backups CA",
+        "unknown-host-key": "not matching host for the presented public key",
+        "undecodable-request":
+            "Could not decode request from `SSH_ORIGINAL_COMMAND`",
+        "unmounted-remote-path": "remote_path is not mounted",
+        "missing-remote-path": "remote_path does not exist",
+        "bad-rsync-argv": "Authorization failed",
+    }[reject_case]
+
+
+def test_rejects(
+    world: tuple[config.Config, dict[str, str]],
+    arrange_rejection: None,
+    expected_stderr: str,
+) -> None:
+    cfg, env = world
     result = _invoke(cfg, env)
     assert result.exit_code != 0
-    assert "only ed25519 host public key are supported" in result.stderr
+    assert expected_stderr in result.stderr
 
 
-def test_rejects_foreign_ca(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    expect(auth_info).parse.and_return(
-        auth_info.CertAuthInfo(HOST_BODY, "WRONGCA")
-    ).once()
-    result = _invoke(cfg, env)
-    assert result.exit_code != 0
-    assert "certificates can only be signed by the backups CA" in result.stderr
-
-
-def test_rejects_unknown_host_key(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    expect(auth_info).parse.and_return(
-        auth_info.CertAuthInfo("UNKNOWN", CA_BODY)
-    ).once()
-    result = _invoke(cfg, env)
-    assert result.exit_code != 0
-    assert "not matching host for the presented public key" in result.stderr
-
-
-def test_rejects_undecodable_request(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    env["SSH_ORIGINAL_COMMAND"] = "garbage-marker --server -loge. . /d"
-    expect(auth_info).parse.and_return(GOOD).once()
-    result = _invoke(cfg, env)
-    assert result.exit_code != 0
-    assert (
-        "Could not decode request from `SSH_ORIGINAL_COMMAND`" in result.stderr
-    )
-
-
-def test_rejects_unmounted_remote_path(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._check_path_health.and_return(
-        utils.PathHealth.NOT_MOUNTED
-    ).once()
-    result = _invoke(cfg, env)
-    assert result.exit_code != 0
-    assert "remote_path is not mounted" in result.stderr
-
-
-def test_rejects_missing_remote_path(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._check_path_health.and_return(
-        utils.PathHealth.MISSING
-    ).once()
-    result = _invoke(cfg, env)
-    assert result.exit_code != 0
-    assert "remote_path does not exist" in result.stderr
-
-
-def test_rejects_bad_rsync_argv(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
-    # push-dump must NOT carry --sender; this should fail validation.
-    marker = rsync_mod.encode_request("job1", config.BackupAction.DUMP)
-    env["SSH_ORIGINAL_COMMAND"] = f"{marker} --server --sender -loge. . /d"
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._check_path_health.and_return(
-        utils.PathHealth.OK
-    ).once()
-    result = _invoke(cfg, env)
-    assert result.exit_code != 0
-    assert "Authorization failed" in result.stderr
-
-
-def test_happy_path_execs_rsync(tmp_path: Path) -> None:
-    cfg, env = _world(tmp_path)
+def test_happy_path_execs_rsync(
+    world: tuple[config.Config, dict[str, str]],
+) -> None:
+    cfg, env = world
     expect(auth_info).parse.and_return(GOOD).once()
     expect(command_mod)._check_path_health.and_return(
         utils.PathHealth.OK

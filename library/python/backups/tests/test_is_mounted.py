@@ -13,43 +13,94 @@ import subprocess
 import pytest
 
 from pathlib import Path
+from typing import NamedTuple
+
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.backups import utils
 
 FSTAB = ["/", "/boot"]
 
 
+class PolicyCase(NamedTuple):
+    path: str
+    zfs_mountpoints: list[str]
+    live_mount: str
+    expected: bool
+
+
+_POLICY_CASES: dict[str, PolicyCase] = {
+    # A ZFS dataset mountpoint absent from fstab but present in `zfs list` is
+    # mounted when it IS the live mount...
+    "zfs-mounted": PolicyCase(
+        path="/stash/v/etke",
+        zfs_mountpoints=["/stash", "/stash/v/etke"],
+        live_mount="/stash/v/etke",
+        expected=True,
+    ),
+    # ...and NOT mounted when the live mount is its parent (the dataset is
+    # unmounted; a child path would otherwise leak onto /stash).
+    "zfs-unmounted": PolicyCase(
+        path="/stash/v/etke",
+        zfs_mountpoints=["/stash", "/stash/v/etke"],
+        live_mount="/stash",
+        expected=False,
+    ),
+    # Path-boundary: /stash must not match /stashed.
+    "boundary-no-zfs": PolicyCase(
+        path="/stashed/x", zfs_mountpoints=[], live_mount="/", expected=True
+    ),
+    "boundary-with-zfs": PolicyCase(
+        path="/stashed/x",
+        zfs_mountpoints=["/stash"],
+        live_mount="/",
+        expected=True,
+    ),
+    # Deepest declared wins over a shallower one.
+    "deepest-mounted": PolicyCase(
+        path="/a/b/c",
+        zfs_mountpoints=["/a", "/a/b"],
+        live_mount="/a/b",
+        expected=True,
+    ),
+    "deepest-unmounted": PolicyCase(
+        path="/a/b/c",
+        zfs_mountpoints=["/a", "/a/b"],
+        live_mount="/a",
+        expected=False,
+    ),
+    # A plain fstab mount with no ZFS in play.
+    "fstab-mounted": PolicyCase(
+        path="/boot/efi",
+        zfs_mountpoints=[],
+        live_mount="/boot",
+        expected=True,
+    ),
+    "fstab-not-mounted": PolicyCase(
+        path="/boot/efi", zfs_mountpoints=[], live_mount="/", expected=False
+    ),
+}
+
+
+# A NamedTuple row unpacks positionally into the parametrized arguments, so the
+# test keeps a bare-argument signature (no `case.` attribute access).
 @pytest.mark.parametrize(
-    ("path", "zfs_mp", "live", "expected"),
-    [
-        # A ZFS dataset mountpoint absent from fstab but present in `zfs list`:
-        # mounted when it IS the live mount.
-        ("/stash/v/etke", ["/stash", "/stash/v/etke"], "/stash/v/etke", True),
-        # ...and NOT mounted when the live mount is its parent (the dataset is
-        # unmounted; a child path would leak onto /stash).
-        ("/stash/v/etke", ["/stash", "/stash/v/etke"], "/stash", False),
-        # Path-boundary: /stash must not match /stashed.
-        ("/stashed/x", [], "/", True),
-        ("/stashed/x", ["/stash"], "/", True),
-        # Deepest declared wins over a shallower one.
-        ("/a/b/c", ["/a", "/a/b"], "/a/b", True),
-        ("/a/b/c", ["/a", "/a/b"], "/a", False),
-        # A plain fstab mount with no ZFS in play.
-        ("/boot/efi", [], "/boot", True),
-        ("/boot/efi", [], "/", False),
-    ],
-    ids=[
-        "zfs-mounted", "zfs-unmounted", "boundary-no-zfs", "boundary-with-zfs",
-        "deepest-mounted", "deepest-unmounted", "fstab-mounted",
-        "fstab-not-mounted",
-    ],
+    "path, zfs_mountpoints, live_mount, expected",
+    tuple(_POLICY_CASES.values()),
+    ids=tuple(_POLICY_CASES),
 )
 def test_endpoint_is_mounted_policy(
-    path: str, zfs_mp: list[str], live: str, expected: bool
+    path: str,
+    zfs_mountpoints: list[str],
+    live_mount: str,
+    expected: bool,
 ) -> None:
     assert (
         utils.endpoint_is_mounted(
-            path, fstab_targets=FSTAB, zfs_mountpoints=zfs_mp, live_mount=live
+            path,
+            fstab_targets=FSTAB,
+            zfs_mountpoints=zfs_mountpoints,
+            live_mount=live_mount,
         )
         is expected
     )
@@ -74,6 +125,11 @@ def test_no_declared_ancestor_is_not_mounted() -> None:
 
 # --------------------------------------------------------------------------- #
 # The degradation contract (§3.3): zfs absent -> fstab-only; zfs failing -> hard
+# The single doubled boundary is asyncio.create_subprocess_exec; the cases
+# differ only in how the `zfs` invocation behaves (the `findmnt` invocations
+# always return a one-mount fstab). is_mounted runs exactly one `zfs` and two
+# `findmnt` subprocesses, so we `expect` those counts; dobles' pytest plugin
+# verifies them and tears the partial double down — no monkeypatch fixture.
 # --------------------------------------------------------------------------- #
 
 
@@ -91,27 +147,34 @@ def _fstab_json() -> bytes:
     return b'{"filesystems":[{"target":"/"}]}'
 
 
-def test_missing_zfs_cli_degrades_to_fstab_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def fake_exec(*cmd: str, **kwargs: object) -> _FakeProc:
-        if cmd[0] == "zfs":
-            raise FileNotFoundError("no zfs")  # the zfs-free build (§5.4)
-        return _FakeProc(0, _fstab_json())
+def _is_zfs(*argv: object, **kwargs: object) -> bool:
+    return bool(argv) and argv[0] == "zfs"
 
-    monkeypatch.setattr(utils.asyncio, "create_subprocess_exec", fake_exec)
-    # Must NOT raise; resolves fstab-only (path "/data" is on "/", which is live).
+
+def _is_findmnt(*argv: object, **kwargs: object) -> bool:
+    return bool(argv) and argv[0] == "findmnt"
+
+
+def test_missing_zfs_cli_degrades_to_fstab_only() -> None:
+    # The zfs-free build (§5.4): no `zfs` binary -> FileNotFoundError, which
+    # _zfs_mountpoints swallows, so is_mounted resolves fstab-only.
+    expect(asyncio).create_subprocess_exec.with_args_validator(
+        _is_zfs
+    ).and_raise(FileNotFoundError("no zfs")).once()
+    expect(asyncio).create_subprocess_exec.with_args_validator(
+        _is_findmnt
+    ).and_return(_FakeProc(0, _fstab_json())).twice()
     assert asyncio.run(utils.is_mounted(Path("/data"))) is True
 
 
-def test_present_but_failing_zfs_is_a_hard_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def fake_exec(*cmd: str, **kwargs: object) -> _FakeProc:
-        if cmd[0] == "zfs":
-            return _FakeProc(1, b"", b"pool fault")  # present but failing
-        return _FakeProc(0, _fstab_json())
-
-    monkeypatch.setattr(utils.asyncio, "create_subprocess_exec", fake_exec)
+def test_present_but_failing_zfs_is_a_hard_error() -> None:
+    # A `zfs` that IS present but exits non-zero is a pool/transport fault and
+    # must propagate, never silently degrade.
+    expect(asyncio).create_subprocess_exec.with_args_validator(
+        _is_zfs
+    ).and_return(_FakeProc(1, b"", b"pool fault")).once()
+    expect(asyncio).create_subprocess_exec.with_args_validator(
+        _is_findmnt
+    ).and_return(_FakeProc(0, _fstab_json())).twice()
     with pytest.raises(subprocess.CalledProcessError):
         asyncio.run(utils.is_mounted(Path("/data")))

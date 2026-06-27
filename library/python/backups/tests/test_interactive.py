@@ -14,15 +14,36 @@ from clan_destiny.backups import config, ssh_ca
 from clan_destiny.backups.job import RsyncBackupJob
 
 
-def _rsync_job() -> config.BackupJob:
-    return config.BackupJob(
-        type=config.BackupType.RSYNC,
-        direction=config.BackupDirection.PUSH,
-        local_host="client",
-        local_path="/srv/data/",
-        remote_host="peer",
-        remote_path="/backups/data/",
+def test_rendered_dump_uses_expandable_cert(tmp_path: Path) -> None:
+    script = _rendered(tmp_path, "dump.sh")
+    # The cert -i must be the expandable shell variable, not a literal that
+    # the shell passes through verbatim.
+    assert '-i "$CERT"' in script
+    assert "-i '$CERT'" not in script
+    assert "__CERT__" not in script
+    # The host private key keeps its proper (quoted) path.
+    assert str(tmp_path / "host") in script
+
+
+def test_rendered_restore_uses_expandable_cert(tmp_path: Path) -> None:
+    script = _rendered(tmp_path, "restore.sh")
+    assert '-i "$CERT"' in script
+    assert "-i '$CERT'" not in script
+
+
+def _rendered(tmp_path: Path, name: str) -> str:
+    ssh_config = _ssh(tmp_path)
+    # RsyncBackupJob.__init__ builds an ssh_ca.Client (which would log into
+    # OpenBao); stub the constructor — rendering never uses the client.
+    client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
+    expect(ssh_ca).Client.and_return(client)
+    job = RsyncBackupJob("j", _rsync_job(), ssh_config)
+    dest = tmp_path / "scripts"
+    dest.mkdir()
+    job.render_interactive_scripts(
+        dest, config_path=tmp_path / "cfg.json"
     )
+    return (dest / name).read_text()
 
 
 def _ssh(tmp_path: Path) -> config.SSH:
@@ -50,33 +71,12 @@ def _ssh(tmp_path: Path) -> config.SSH:
     )
 
 
-def _rendered(tmp_path: Path, name: str) -> str:
-    ssh_config = _ssh(tmp_path)
-    # RsyncBackupJob.__init__ builds an ssh_ca.Client (which would log into
-    # OpenBao); stub the constructor — rendering never uses the client.
-    client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
-    expect(ssh_ca).Client.and_return(client)
-    job = RsyncBackupJob("j", _rsync_job(), ssh_config)
-    dest = tmp_path / "scripts"
-    dest.mkdir()
-    job.render_interactive_scripts(
-        dest, config_path=tmp_path / "cfg.json"
+def _rsync_job() -> config.BackupJob:
+    return config.BackupJob(
+        type=config.BackupType.RSYNC,
+        direction=config.BackupDirection.PUSH,
+        local_host="client",
+        local_path="/srv/data/",
+        remote_host="peer",
+        remote_path="/backups/data/",
     )
-    return (dest / name).read_text()
-
-
-def test_rendered_dump_uses_expandable_cert(tmp_path: Path) -> None:
-    script = _rendered(tmp_path, "dump.sh")
-    # The cert -i must be the expandable shell variable, not a literal that
-    # the shell passes through verbatim.
-    assert '-i "$CERT"' in script
-    assert "-i '$CERT'" not in script
-    assert "__CERT__" not in script
-    # The host private key keeps its proper (quoted) path.
-    assert str(tmp_path / "host") in script
-
-
-def test_rendered_restore_uses_expandable_cert(tmp_path: Path) -> None:
-    script = _rendered(tmp_path, "restore.sh")
-    assert '-i "$CERT"' in script
-    assert "-i '$CERT'" not in script
