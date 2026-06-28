@@ -1,9 +1,9 @@
-"""The fleet-level dump/restore loop (spec §2.6, §2.8, §2.9).
+"""The fleet-level dump/restore loop (spec AR-2§2.6, AR-2§2.8, AR-2§2.9).
 
 A single function driven by `BackupAction` and an optional `--job` filter. The
 per-type behaviour lives in the `BackupJob` subclasses; this selects jobs,
-checks readiness (dispatched on job type, §2.8), and runs each job under three
-hardening properties (§2.9): a per-dataset non-blocking lock (contention is
+checks readiness (dispatched on job type, AR-2§2.8), and runs each job under three
+hardening properties (AR-2§2.9): a per-dataset non-blocking lock (contention is
 "skip", not "fail"), per-job `try/except` isolation (one failure does not abort
 the rest), and a per-job wall-clock timeout (a stuck job fails and the loop
 proceeds).
@@ -30,9 +30,9 @@ from clan_destiny.backups.result import BackupResult
 
 logger = logging.getLogger("backups.orchestrator")
 
-# A finite per-job wall-clock backstop (§2.9), above the SSH-level liveness
-# guards (ConnectTimeout/ServerAlive*, §1.4) and below the systemd
-# TimeoutStartSec (§5.4). This is only the FALLBACK for a hand-run with no
+# A finite per-job wall-clock backstop (AR-2§2.9), above the SSH-level liveness
+# guards (ConnectTimeout/ServerAlive*, AR-2§1.4) and below the systemd
+# TimeoutStartSec (AR-2§5.4). This is only the FALLBACK for a hand-run with no
 # systemd: in production `clan` is the single source of truth — it renders
 # CLAN_DESTINY_BACKUPS_JOB_TIMEOUT_S (read below) together with a strictly
 # LARGER unit TimeoutStartSec sized for the whole sequential job set. The unit
@@ -47,7 +47,7 @@ def run(
     action: config.BackupAction,
     only: Sequence[str] = (),
 ) -> None:
-    # Reap dead orphaned ControlMasters before anything else runs (§1.4.2).
+    # Reap dead orphaned ControlMasters before anything else runs (AR-2§1.4.2).
     channel.SshChannel.sweep_stale_masters()
     selected = _select_jobs(cfg, only)
     random.shuffle(selected)
@@ -57,7 +57,7 @@ def run(
         job_cfg = cfg.jobs_by_name[name]
         job_total += 1
 
-        # Per-dataset lock as an explicit preflight BEFORE the job runs (§2.9).
+        # Per-dataset lock as an explicit preflight BEFORE the job runs (AR-2§2.9).
         # Contention is "skip, don't fail": a held lock is not a failure and
         # must not email FAILED — a DISTINCT path from the per-job try/except.
         with _job_lock(job_cfg) as acquired:
@@ -72,7 +72,7 @@ def run(
                 if _run_one_job(cfg, name, job_cfg, action):
                     job_count += 1
             except Exception as ex:
-                # Per-job isolation (§2.9): an unhandled error (a failed
+                # Per-job isolation (AR-2§2.9): an unhandled error (a failed
                 # SshChannel open, a slow/unreachable OpenBao mint, a wall-clock
                 # timeout, any exception in the transfer) becomes a per-job
                 # FAILED email and a continue, never aborting the remaining jobs.
@@ -115,7 +115,7 @@ def _select_jobs(
 
 @contextlib.contextmanager
 def _job_lock(job_cfg: config.BackupJob) -> Generator[bool, None, None]:
-    """A per-dataset non-blocking `flock` (§2.9). systemd serialises the *unit*
+    """A per-dataset non-blocking `flock` (AR-2§2.9). systemd serialises the *unit*
     but not the *binary*, so a hand-run `dump` could otherwise race the
     timer-launched run on the same dataset and corrupt an in-flight receive. The
     lock is per local dataset/path, so independent jobs still run concurrently.
@@ -148,7 +148,7 @@ def _lock_dir() -> Path:
 def _lock_name(local_path: str) -> str:
     # A flock filename must contain no '/' (it would imply a non-existent
     # subdir and the open would fail for a dataset name like `tank/foo`) or
-    # other path-significant chars (§2.9, safety #2). Map them to '_' for a
+    # other path-significant chars (AR-2§2.9, safety #2). Map them to '_' for a
     # readable prefix, then append a hash of the ORIGINAL so two paths that
     # sanitize to the same string (e.g. `tank/foo` vs `tank_foo`) never share a
     # lock by accident.
@@ -166,7 +166,7 @@ def _run_one_job(
     """Run one job end-to-end; returns True iff it succeeded. Emits exactly one
     status email (the not-ready FAILED, or the run's succeeded/FAILED).
 
-    The readiness preflight is dispatched on job type (§2.8): zfs routes to
+    The readiness preflight is dispatched on job type (AR-2§2.8): zfs routes to
     `ZfsBackupJob.local_dataset_ready` (a dataset name has no fstab/findmnt
     health), rsync/restic keep the tri-state `utils.check_path_health`. For
     rsync/restic the job is constructed only AFTER the path is healthy, so a
@@ -176,12 +176,12 @@ def _run_one_job(
     The whole body — including job construction (the transport's OpenBao login)
     — runs INSIDE the per-job wall-clock timeout so a black-holed OpenBao cannot
     hang the run unbounded (the hvac request timeout, ssh_ca, is the tighter
-    bound; this is the coarse backstop); per-job isolation is in run() (§2.9).
+    bound; this is the coarse backstop); per-job isolation is in run() (AR-2§2.9).
     """
     # One Aborter per job: the timeout fires it and the job's transfer
     # subprocesses register their process groups with it. It is passed at
     # construction so SshChannel and the pipeline ends share this exact instance
-    # (§2.9) — the job never has it swapped underneath it.
+    # (AR-2§2.9) — the job never has it swapped underneath it.
     aborter = Aborter()
     with _wall_clock_timeout(_job_timeout_s(), name, aborter):
         if job_cfg.type == config.BackupType.ZFS:
@@ -236,7 +236,7 @@ def _job_timeout_s() -> int:
 def _wall_clock_timeout(
     seconds: int, name: str, aborter: Aborter
 ) -> Generator[None, None, None]:
-    # Watchdog-Timer wall-clock bound (§2.9), NOT SIGALRM: it runs off the main
+    # Watchdog-Timer wall-clock bound (AR-2§2.9), NOT SIGALRM: it runs off the main
     # thread (so the orchestrator is no longer pinned to it), nests, and tears
     # the job down by killing its process groups via `aborter.abort()` rather
     # than raising at an arbitrary bytecode boundary. The main thread, blocked

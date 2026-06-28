@@ -1,8 +1,8 @@
-"""Unit tests for the config schema changes (spec §1, §7.5). Pure, no
+"""Unit tests for the config schema changes (spec AR-1§1, AR-1§7.5). Pure, no
 doubles.
 
-Covers: fqdn is required; hooks are push-only (§1.3); ssh is required
-whenever the host is an rsync client OR server (§1.6); restic required for
+Covers: fqdn is required; hooks are push-only (AR-1§1.3); ssh is required
+whenever the host is an rsync client OR server (AR-1§1.6); restic required for
 local B2 jobs.
 
 One table for every model (BackupJob, Config, ZfsSettings, OpenBao), grouped by
@@ -225,7 +225,7 @@ _CASES: dict[str, Case] = {
     ),
     "ssh-required-when-host-is-server": Case(
         # remote_host == fqdn -> this host is the server (runs sshd-agent) ->
-        # ssh is required even with no LOCAL job (the §1.6 gap fix).
+        # ssh is required even with no LOCAL job (the AR-1§1.6 gap fix).
         build=lambda _tmp: config.Config(
             fqdn=FQDN,
             ssh=None,
@@ -295,7 +295,7 @@ _CASES: dict[str, Case] = {
     ),
     "zfs-targets-must-be-unique": Case(
         # Two zfs jobs sharing (remote_host, remote_path) would interleave
-        # streams onto one backup dataset; rejected fleet-wide (§2.3/§4.4).
+        # streams onto one backup dataset; rejected fleet-wide (AR-2§2.3/AR-2§4.4).
         build=lambda _tmp: config.Config(
             fqdn=FQDN,
             ssh=None,
@@ -310,7 +310,7 @@ _CASES: dict[str, Case] = {
         ),
     ),
     "ssh-required-counts-a-zfs-job": Case(
-        # A zfs job involving this host requires ssh too (not just rsync, §4.4).
+        # A zfs job involving this host requires ssh too (not just rsync, AR-2§4.4).
         build=lambda _tmp: config.Config(
             fqdn=FQDN,
             ssh=None,
@@ -322,7 +322,7 @@ _CASES: dict[str, Case] = {
     ),
     "warn-on-zfs-pull": Case(
         # restore-pull is unsupported; the validator WARNS (not errors — a
-        # dump-pull is valid) so it surfaces in validate-config (§2.5.3).
+        # dump-pull is valid) so it surfaces in validate-config (AR-2§2.5.3).
         build=lambda _tmp: config.Config(
             fqdn=FQDN,
             ssh=None,

@@ -1,8 +1,8 @@
-# The rsync data-plane VM test (`checks.rsync-dump-restore`, spec §7.4/§7.5): the
+# The rsync data-plane VM test (`checks.rsync-dump-restore`, spec AR-2§7.4/AR-2§7.5): the
 # existing rsync test re-expressed as the shared bring-up + the rsync data plane,
 # so the bring-up is no longer duplicated. Its observable behaviour is unchanged —
-# this is the §7.5 regression guard proving the RsyncBackupJob -> SshBackupJob
-# refactor (§1.3) changed nothing, and it must stay independently green WITHOUT any
+# this is the AR-2§7.5 regression guard proving the RsyncBackupJob -> SshBackupJob
+# refactor (AR-2§1.3) changed nothing, and it must stay independently green WITHOUT any
 # ZFS provisioning on its node (siteModule = _: {}).
 #
 # | # | action  | direction | client -> | server is | --sender at server |
@@ -12,7 +12,7 @@
 # | 4 | restore | pull      | B->siteA  | receiver  | no                 |
 #
 # A cell's data only moves if sshd-agent accepted the correct --sender for that
-# cell (validate_server_command, §3.7), so the data assertions ARE the matrix
+# cell (validate_server_command, AR-1§3.7), so the data assertions ARE the matrix
 # assertions.
 {
   self,
@@ -94,11 +94,11 @@ import ./nixos-test-common.nix {
       # ---- Negative: sshd-agent rejects an out-of-bounds request ------------
       with subtest("sshd-agent rejects a request whose path escapes remote_path"):
           # Mint a real cert for a legitimate job (also exercises
-          # interactive-issue-cert, §4.5), then hand-build an SSH_ORIGINAL_COMMAND
+          # interactive-issue-cert, AR-1§4.5), then hand-build an SSH_ORIGINAL_COMMAND
           # whose trailing path is /etc/ instead of the job's remotePath. The
           # cert's role-forced command runs sshd-agent regardless of what we ask
           # ssh to run, so our string becomes SSH_ORIGINAL_COMMAND and is rejected
-          # by validate_server_command (§3.7 rule 5).
+          # by validate_server_command (AR-1§3.7 rule 5).
           cert = siteA.succeed(
               "clan-destiny-backups interactive-issue-cert push-a-to-b --out-dir /run").strip()
           marker = "clan-destiny-backups-request:" + base64.urlsafe_b64encode(

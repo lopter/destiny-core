@@ -1,14 +1,14 @@
 # The clan-destiny-backups package, extracted from flake-module.nix into a
-# callPackage-able function so `useZfs` is a real overridable formal (§5.4).
+# callPackage-able function so `useZfs` is a real overridable formal (AR-2§5.4).
 #
 # `useZfs` puts the `zfs` CLI on the wrapped binary's PATH (the agent does
 # `os.execvp("zfs", …)` and the client pipeline runs `zfs send`/`receive`/`list`,
-# §2/§3) AND lists it in nativeCheckInputs. It is conditional because the package
+# AR-2§2/AR-2§3) AND lists it in nativeCheckInputs. It is conditional because the package
 # is deployed to EVERY host (`environment.systemPackages`) including ones with no
 # ZFS, and the nixpkgs `zfs` userspace is Linux-only — an unconditional dep would
 # make the aarch64-darwin package output fail to evaluate and bloat small IoT
 # closures. `useZfs ? true` defaults on; the flake instantiation passes a
-# platform-aware default and the clan-destiny module refines it per host (§5.4).
+# platform-aware default and the clan-destiny module refines it per host (AR-2§5.4).
 {
   lib,
   python3Packages,

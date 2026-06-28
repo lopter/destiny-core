@@ -26,8 +26,8 @@ class Client:
 
         # Bound every OpenBao request so a black-holed/unreachable server cannot
         # hang the AppRole login (and thus the orchestrator) unbounded — the
-        # network analogue of the SSH ConnectTimeout (§1.4). A per-job wall-clock
-        # timeout (orchestrator §2.9) is the coarser backstop above this.
+        # network analogue of the SSH ConnectTimeout (AR-2§1.4). A per-job wall-clock
+        # timeout (orchestrator AR-2§2.9) is the coarser backstop above this.
         self._vault: hvac.Client = hvac.Client(
             url=cfg.ca.addr, session=session, timeout=30
         )
@@ -48,10 +48,10 @@ class Client:
         id: str,
         valid_principals: Iterable[str] = ("root",),
     ) -> Generator[Path, None, None]:
-        # The client no longer dictates the server command (spec §4.3): we
+        # The client no longer dictates the server command (spec AR-1§4.3): we
         # send NO critical_options, so the role's default force-command is
         # applied and `allowed_critical_options = "none"` rejects any
-        # caller-supplied override (spec §6.3). The cert only needs to be
+        # caller-supplied override (spec AR-1§6.3). The cert only needs to be
         # valid at connection time (the session continues past expiry), so a
         # short 1h ttl suffices (the role caps max_ttl at 24h).
         response: Any = self._vault.secrets.ssh.sign_ssh_key(
@@ -72,7 +72,7 @@ class Client:
 
         signed_key = response["data"]["signed_key"]
         # Keep the secret material off persistent storage: write the cert
-        # under /run (tmpfs); RAII deletes it on exit (spec §4.3).
+        # under /run (tmpfs); RAII deletes it on exit (spec AR-1§4.3).
         with tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",

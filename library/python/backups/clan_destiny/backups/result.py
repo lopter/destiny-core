@@ -1,4 +1,4 @@
-"""Per-process and per-job result aggregates (spec §2.2).
+"""Per-process and per-job result aggregates (spec AR-1§2.2).
 
 `ProcessResult` owns the gzip-into-tempfile capture machinery for one
 subprocess; `BackupResult` aggregates the pre-hook / transfer / post-hook
@@ -84,7 +84,7 @@ class BackupResult:
         return 0
 
     def process_results(self) -> list[ProcessResult]:
-        """Every stage that actually ran, for email attachment (§2.7)."""
+        """Every stage that actually ran, for email attachment (AR-1§2.7)."""
         return [
             s
             for s in (self.pre_hook, self.run, self.post_hook)

@@ -1,4 +1,4 @@
-"""Unit tests for the interactive script renderer (spec §4.4).
+"""Unit tests for the interactive script renderer (spec AR-1§4.4).
 
 The rendered rsync dump.sh/restore.sh mint a certificate just-in-time into
 "$d" and must actually *use* it: the `-i` for the cert has to be an

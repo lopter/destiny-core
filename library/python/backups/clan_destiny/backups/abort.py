@@ -1,5 +1,5 @@
 """Aborter: a thread-safe, watchdog-driven kill handle for one job's subprocess
-tree (spec §2.9).
+tree (spec AR-2§2.9).
 
 The per-job wall-clock timeout (`orchestrator._wall_clock_timeout`) runs as a
 `threading.Timer`, NOT a SIGALRM handler. That buys three things over the old
@@ -51,7 +51,7 @@ def _term_grace_s() -> float:
 
 class JobTimeout(Exception):
     """Raised in the main thread when a job exceeds its wall-clock timeout
-    (§2.9); caught by the per-job try/except in `orchestrator.run()`."""
+    (AR-2§2.9); caught by the per-job try/except in `orchestrator.run()`."""
 
 
 class Aborter:

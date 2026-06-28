@@ -1,4 +1,4 @@
-"""Parse the presented SSH certificate from `SSH_USER_AUTH` (spec §3.2).
+"""Parse the presented SSH certificate from `SSH_USER_AUTH` (spec AR-1§3.2).
 
 Returns BOTH the certificate's embedded host key (field 3, the caller
 identity) and its signature/CA key (field 13, the CA pin), each as the
@@ -19,10 +19,10 @@ class InvalidAuthInfo(Exception):
 class CertAuthInfo(NamedTuple):
     # base64 body of "ssh-ed25519" || pk (the cert's embedded host key,
     # field 3); equals the 2nd token of an `ssh-ed25519 AAAA…` line and the
-    # key into config.ssh.known_hosts (§1.5, §3.3).
+    # key into config.ssh.known_hosts (AR-1§1.5, AR-1§3.3).
     host_key: str
     # base64 body of the cert's signature key (field 13); equals the 2nd
-    # token of the backups CA `.pub` file (§3.3).
+    # token of the backups CA `.pub` file (AR-1§3.3).
     ca_key: str
 
 

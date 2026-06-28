@@ -1,9 +1,9 @@
-"""Tests for the §2.9 hardening helpers (safety #2, #3).
+"""Tests for the AR-2§2.9 hardening helpers (safety #2, #3).
 
 The per-dataset lock stays in the orchestrator (it serialises orchestrator runs
 over a shared dataset, not a property of a job); the stale-master sweep moved
 onto `SshChannel.sweep_stale_masters` (it is SshChannel-specific cleanup). Both
-are §2.9 orchestrator hardening, so the tests stay together here.
+are AR-2§2.9 orchestrator hardening, so the tests stay together here.
 """
 
 import contextlib

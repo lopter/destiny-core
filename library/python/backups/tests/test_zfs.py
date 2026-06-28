@@ -1,5 +1,5 @@
-"""Pure unit tests for zfs.py — the security-critical ZFS surface (spec §7.1,
-§7.1.1). Table-driven; no I/O except where a fixture stubs `subprocess.run`.
+"""Pure unit tests for zfs.py — the security-critical ZFS surface (spec AR-2§7.1,
+AR-2§7.1.1). Table-driven; no I/O except where a fixture stubs `subprocess.run`.
 
 The `_build_argv` methods are the analogue of rsync.validate_server_command and
 get the same adversarial treatment: the direction gate, append-only recv /
@@ -36,7 +36,7 @@ def _ctx(server_is_sender: bool) -> zfs.ServeContext:
 
 
 # --------------------------------------------------------------------------- #
-# §7.1 — the direction gate (the exfil/flip boundary)
+# AR-2§7.1 — the direction gate (the exfil/flip boundary)
 # --------------------------------------------------------------------------- #
 
 
@@ -73,7 +73,7 @@ def test_recv_build_argv_direction_and_dump_only(
     server_sends = rsync.server_has_sender(action, direction)
     req = zfs.ZfsRecvRequest(job_name="j", action=action.value)
     # recv is accepted iff the server is the receiver AND the action is dump
-    # (restore-pull is unsupported, §2.5.3).
+    # (restore-pull is unsupported, AR-2§2.5.3).
     if not server_sends and action is DUMP:
         argv = req._build_argv(_ctx(server_sends))
         assert argv[:2] == ["zfs", "receive"]
@@ -93,7 +93,7 @@ def test_recv_restore_pull_refused_message() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# §7.1 — flag closure
+# AR-2§7.1 — flag closure
 # --------------------------------------------------------------------------- #
 
 
@@ -137,7 +137,7 @@ def test_recv_argv_is_fixed_append_only_policy() -> None:
 def test_recv_argv_strips_received_at_from_the_stream() -> None:
     # safety #1: the recv MUST `-x` the trusted-time namespace so a forged
     # received_at can never ride in via `zfs send -p` (snapshot- OR dataset-level
-    # — a dataset value would be inherited by every unstamped snapshot, §2.7).
+    # — a dataset value would be inherited by every unstamped snapshot, AR-2§2.7).
     argv = zfs.ZfsRecvRequest(job_name="j", action="dump")._build_argv(
         _ctx(server_is_sender=False)
     )
@@ -167,12 +167,12 @@ def test_send_requires_a_target_when_not_resuming() -> None:
 
 
 def test_retention_request_has_no_build_argv() -> None:
-    # retention is not an argv op — it runs via run_retention (§3.6).
+    # retention is not an argv op — it runs via run_retention (AR-2§3.6).
     assert not hasattr(zfs.ZfsRetentionRequest, "_build_argv")
 
 
 # --------------------------------------------------------------------------- #
-# §7.1 — dataset pinning / containment (the newline case is load-bearing)
+# AR-2§7.1 — dataset pinning / containment (the newline case is load-bearing)
 # --------------------------------------------------------------------------- #
 
 
@@ -195,7 +195,7 @@ def test_pinned_dataset_comes_from_ctx_not_request() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# §7.1 — decode (extra='forbid' makes op/field exclusion structural)
+# AR-2§7.1 — decode (extra='forbid' makes op/field exclusion structural)
 # --------------------------------------------------------------------------- #
 
 
@@ -252,7 +252,7 @@ def test_send_resume_token_xor_target_validator() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# §7.1 — resume-token server-side pin (assert_resume_token_targets)
+# AR-2§7.1 — resume-token server-side pin (assert_resume_token_targets)
 # --------------------------------------------------------------------------- #
 
 
@@ -306,7 +306,7 @@ def test_datasets_named_in_send_dryrun(text: str, expected: list[str]) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# §7.1 — receive-time stamping helpers (pure)
+# AR-2§7.1 — receive-time stamping helpers (pure)
 # --------------------------------------------------------------------------- #
 
 
@@ -348,7 +348,7 @@ def test_parse_sync_snap_epoch_honours_custom_prefix() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# §7.1.1 — GFS retention selection (count-based, forge-resistant)
+# AR-2§7.1.1 — GFS retention selection (count-based, forge-resistant)
 # --------------------------------------------------------------------------- #
 
 _DAY = 86400
@@ -395,7 +395,7 @@ def test_keep_daily_keeps_one_per_recent_day() -> None:
 
 
 def test_forging_creation_does_not_change_eviction() -> None:
-    # The v2 data-loss regression guard (§2.7/§7.1.1): retention reads
+    # The v2 data-loss regression guard (AR-2§2.7/AR-2§7.1.1): retention reads
     # `received_at`, never the sender-authored `creation`. The attacker snapshot
     # has the highest createtxg and an honest received_at (≈now) but a wildly
     # forged creation — forging it must change NOTHING.
@@ -445,7 +445,7 @@ def test_unstamped_snapshot_is_always_kept() -> None:
 def test_dataset_level_forge_cannot_evict_unstamped_history() -> None:
     # safety #1 / MAJOR 1: a DATASET-level forged received_at would be INHERITED
     # by every unstamped snapshot, making the honest "unstamped → always kept"
-    # cohort (§2.7/§3.7) appear stamped and thus evictable. The recv `-x` strip +
+    # cohort (AR-2§2.7/AR-2§3.7) appear stamped and thus evictable. The recv `-x` strip +
     # from_row's "-"/non-int → None keep that cohort GENUINELY unstamped, and
     # select_for_retention then NEVER evicts an unstamped snapshot — no matter the
     # attacker's stamped snapshot, its forged times, or the policy. The honest
@@ -524,7 +524,7 @@ def test_negative_retention_counts_rejected_at_model() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# §7.2 — inventory parsing + GUID matching
+# AR-2§7.2 — inventory parsing + GUID matching
 # --------------------------------------------------------------------------- #
 
 

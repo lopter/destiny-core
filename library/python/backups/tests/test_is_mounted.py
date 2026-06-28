@@ -1,4 +1,4 @@
-"""Tests for the ZFS-aware mount detection (spec §3.3, §7.3).
+"""Tests for the ZFS-aware mount detection (spec AR-2§3.3, AR-2§7.3).
 
 The decision (deepest declared mountpoint vs the live mount) is a pure function
 over three enumerations — fstab targets, `zfs list` mountpoints, and the live
@@ -124,7 +124,7 @@ def test_no_declared_ancestor_is_not_mounted() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# The degradation contract (§3.3): zfs absent -> fstab-only; zfs failing -> hard
+# The degradation contract (AR-2§3.3): zfs absent -> fstab-only; zfs failing -> hard
 # The single doubled boundary is asyncio.create_subprocess_exec; the cases
 # differ only in how the `zfs` invocation behaves (the `findmnt` invocations
 # always return a one-mount fstab). is_mounted runs exactly one `zfs` and two
@@ -156,7 +156,7 @@ def _is_findmnt(*argv: object, **kwargs: object) -> bool:
 
 
 def test_missing_zfs_cli_degrades_to_fstab_only() -> None:
-    # The zfs-free build (§5.4): no `zfs` binary -> FileNotFoundError, which
+    # The zfs-free build (AR-2§5.4): no `zfs` binary -> FileNotFoundError, which
     # _zfs_mountpoints swallows, so is_mounted resolves fstab-only.
     expect(asyncio).create_subprocess_exec.with_args_validator(
         _is_zfs

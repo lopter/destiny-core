@@ -1,11 +1,11 @@
-"""The `interactive` and `interactive-issue-cert` commands (spec §4.4-§4.5).
+"""The `interactive` and `interactive-issue-cert` commands (spec AR-1§4.4-AR-1§4.5).
 
 `interactive JOB_NAME` renders standalone `dump.sh`/`restore.sh` into a temp
 dir and drops into a subshell there, so `root` can drive one job by hand for
 development. The scripts issue a certificate just-in-time at run time (so a
 script run hours later still gets a fresh cert), reference external tools by
 absolute path, and honour pre/post hook overrides via environment variables.
-The per-type rendering lives in the `BackupJob` subclasses (§4.4).
+The per-type rendering lives in the `BackupJob` subclasses (AR-1§4.4).
 
 `interactive-issue-cert JOB_NAME` (hidden) is the helper the rendered scripts
 call to mint a certificate into a caller-provided `/run` dir.
@@ -69,7 +69,7 @@ def interactive(ctx: click.Context, job_name: str) -> None:
     hidden=True,
     help=(
         "Mint a certificate for an rsync job into --out-dir and print its "
-        "path. An implementation detail of the interactive scripts (§4.5)."
+        "path. An implementation detail of the interactive scripts (AR-1§4.5)."
     ),
 )
 @click.argument("job_name")

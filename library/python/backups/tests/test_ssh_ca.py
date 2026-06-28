@@ -1,8 +1,8 @@
-"""Integration tests for ssh_ca.Client against a real OpenBao (spec §7.3).
+"""Integration tests for ssh_ca.Client against a real OpenBao (spec AR-1§7.3).
 
 Proves the trust inversion: the client no longer chooses `force-command` (it
 is the role default), and a client that *tries* to set a critical option is
-rejected by `allowed_critical_options = "none"` (§6.3).
+rejected by `allowed_critical_options = "none"` (AR-1§6.3).
 """
 
 import subprocess
@@ -18,7 +18,7 @@ def test_issue_certificate_uses_role_force_command(
     test_username: str,
 ) -> None:
     key_id = "test-certificate-id"
-    # issue_cert no longer takes a `command` argument (§4.3).
+    # issue_cert no longer takes a `command` argument (AR-1§4.3).
     with ssh_ca_client.issue_cert(
         key_id, valid_principals=[test_username]
     ) as cert_path:
@@ -39,7 +39,7 @@ def test_issue_certificate_uses_role_force_command(
 def test_client_cannot_override_force_command(
     ssh_ca_client: ssh_ca.Client,
 ) -> None:
-    """§6.3 end-to-end: a caller-supplied critical option is rejected.
+    """AR-1§6.3 end-to-end: a caller-supplied critical option is rejected.
 
     `allowed_critical_options = "none"` makes the allowlist a non-matching
     sentinel, so any supplied `critical_options` fails OpenBao validation.

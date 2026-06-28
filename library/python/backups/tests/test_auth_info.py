@@ -1,4 +1,4 @@
-"""Unit tests for the extended certificate parser (spec §3.2, §7.5).
+"""Unit tests for the extended certificate parser (spec AR-1§3.2, AR-1§7.5).
 
 Uses the conftest CA (`ssh_ca_keys`) and host (`ssh_host_keys`) keypairs to
 mint a real user certificate with `ssh-keygen -s`, then asserts

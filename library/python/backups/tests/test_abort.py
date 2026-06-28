@@ -1,4 +1,4 @@
-"""Unit tests for the §2.9 watchdog timeout (Aborter + _wall_clock_timeout).
+"""Unit tests for the AR-2§2.9 watchdog timeout (Aborter + _wall_clock_timeout).
 
 No bao/sshd: the Aborter is exercised with real `sleep`/`sh`/`true` processes
 because the behaviour under test IS the OS process-group kill and the
@@ -86,7 +86,7 @@ def test_abort_kills_the_whole_group() -> None:
 
 # --------------------------------------------------------------------------- #
 # Single-JobTimeout semantics: a killed child surfaces as JobTimeout, not as an
-# ordinary non-zero return (which would double-email, §2.9).
+# ordinary non-zero return (which would double-email, AR-2§2.9).
 # --------------------------------------------------------------------------- #
 
 

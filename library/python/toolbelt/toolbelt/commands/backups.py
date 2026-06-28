@@ -188,7 +188,7 @@ def init_ca(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
     # 6. Create the locked-down sshd-agent role — the heart of the lockdown
-    # (§6.2 step 6, §6.3). allowed_critical_options="none" rejects any
+    # (AR-1§6.2 step 6, AR-1§6.3). allowed_critical_options="none" rejects any
     # caller-supplied critical option; allowed_extensions="" denies all
     # caller extensions. Do not send "*" for either.
     logging.info(f"Creating the locked-down {SIGNER_ROLE} role")

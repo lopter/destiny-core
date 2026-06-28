@@ -1,4 +1,4 @@
-"""Status email for a backup job (spec §2.7).
+"""Status email for a backup job (spec AR-1§2.7).
 
 Moved from `dump/__init__.py:45-104`. It attaches the gzipped capture files
 of every present `ProcessResult` (`pre_hook`, `run`, `post_hook`), each named

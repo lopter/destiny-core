@@ -1,6 +1,6 @@
-"""Tests for the sshd-agent ZFS dispatch (spec §7.3).
+"""Tests for the sshd-agent ZFS dispatch (spec AR-2§7.3).
 
-The agent decodes the op, re-runs the B§3.3 critical path (steps 1-5 are shared
+The agent decodes the op, re-runs the AR-1§3.3 critical path (steps 1-5 are shared
 with rsync and run BEFORE the type dispatch), then dispatches POLYMORPHICALLY via
 `req.serve(ctx)` — no `match` on the request type. These tests stub the auth
 (`auth_info.parse`) and the zfs side-effect seams (`dataset_exists`/`parent_exists`/
@@ -93,7 +93,7 @@ def test_ca_pin_rejects_zfs_before_dispatch(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Op-aware readiness / bootstrap (§3.3)
+# Op-aware readiness / bootstrap (AR-2§3.3)
 # --------------------------------------------------------------------------- #
 
 
@@ -157,7 +157,7 @@ def test_send_requires_dataset_to_exist(tmp_path: Path) -> None:
 
 def test_send_on_dump_push_is_a_direction_flip_rejection(tmp_path: Path) -> None:
     # dump-push: the server is the RECEIVER, so a `send` op is an attempted exfil
-    # flip — rejected by the direction gate (§3.6).
+    # flip — rejected by the direction gate (AR-2§3.6).
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(
         tmp_path,
@@ -172,7 +172,7 @@ def test_send_on_dump_push_is_a_direction_flip_rejection(tmp_path: Path) -> None
 
 
 # --------------------------------------------------------------------------- #
-# Resume-token server-side pin is called before exec (§3.6)
+# Resume-token server-side pin is called before exec (AR-2§3.6)
 # --------------------------------------------------------------------------- #
 
 
@@ -235,7 +235,7 @@ def test_retention_runs_on_dump_push(tmp_path: Path) -> None:
 
 def test_retention_rejected_on_pull_cell(tmp_path: Path) -> None:
     # A retention op on the PULL job (server is the sender) is rejected — the
-    # hostile-cell case (§7.4.1), here at the unit level.
+    # hostile-cell case (AR-2§7.4.1), here at the unit level.
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PULL)
     env = _env(
         tmp_path,
@@ -249,7 +249,7 @@ def test_retention_rejected_on_pull_cell(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# A dump `recv` is run-and-stamped (subprocess), `recv -A` execs (§3.8)
+# A dump `recv` is run-and-stamped (subprocess), `recv -A` execs (AR-2§3.8)
 # --------------------------------------------------------------------------- #
 
 
@@ -289,7 +289,7 @@ def test_recv_abort_execs(tmp_path: Path) -> None:
 
 
 def test_recv_on_pull_is_restore_pull_refused(tmp_path: Path) -> None:
-    # restore-pull: a server receive on a restore must be refused (§2.5.3). Build
+    # restore-pull: a server receive on a restore must be refused (AR-2§2.5.3). Build
     # a recv with action=restore on the pull job (server is the receiver there).
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PULL)
     env = _env(
@@ -312,7 +312,7 @@ def test_recv_on_pull_is_restore_pull_refused(tmp_path: Path) -> None:
 
 def test_no_match_on_request_type_in_source() -> None:
     # The dispatch is polymorphic (req.serve), NOT a match on the request type
-    # (§3.6/§3.10). Guard against a regression that reintroduces one.
+    # (AR-2§3.6/AR-2§3.10). Guard against a regression that reintroduces one.
     import inspect
 
     # sshd_agent is a click Command; inspect its callback (the function body).

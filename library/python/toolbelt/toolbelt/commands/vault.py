@@ -18,7 +18,7 @@ from . import utils
 
 def _packaged_policy_names() -> list[str]:
     """The stems of the .hcl policies shipped under toolbelt.vault_policies,
-    used as the choices for `rotate-approle --vault-policy` (§6.5)."""
+    used as the choices for `rotate-approle --vault-policy` (AR-1§6.5)."""
     return sorted(
         entry.name[: -len(".hcl")]
         for entry in resources.files("toolbelt.vault_policies").iterdir()
@@ -432,7 +432,7 @@ def rotate_approle(
 
     # Resolve the policy file (its NAME is the file stem, decoupled from the
     # AppRole name so e.g. role `backups` carries policy `ssh-backups-signer`;
-    # §6.4, §6.5). --vault-policy-path is an out-of-tree escape hatch; else the
+    # AR-1§6.4, AR-1§6.5). --vault-policy-path is an out-of-tree escape hatch; else the
     # policy is the packaged toolbelt/vault_policies/<name>.hcl chosen by
     # --vault-policy (a Choice, already validated by click) or, by default, the
     # one named like --role (validated here against the same packaged set).

@@ -1,4 +1,4 @@
-"""BackupJob: the program spine (spec §2.3-§2.6).
+"""BackupJob: the program spine (spec AR-1§2.3-AR-1§2.6).
 
 A `BackupJob` is a single-use RAII context manager with one generic action
 runner (`_run`) shared by `dump()` and `restore()`. Subclasses implement the
@@ -33,12 +33,12 @@ logger = logging.getLogger("backups.job")
 
 # BackupAction lives in config.py (next to BackupType/BackupDirection) so
 # rsync.py and job.py can both import it without a job<->rsync import cycle
-# (spec §2.3); re-exported here for convenience.
+# (spec AR-1§2.3); re-exported here for convenience.
 BackupAction = config.BackupAction
 
 
 class HookPhase(enum.Enum):
-    """Which side of a transfer a hook runs on (spec §2.5)."""
+    """Which side of a transfer a hook runs on (spec AR-1§2.5)."""
 
     PRE = "pre"
     POST = "post"
@@ -67,7 +67,7 @@ class BackupJob:
         self._tmp_dir: Path | None = None
         self._result: BackupResult | None = None
         self._invalidated = False
-        # The wall-clock Aborter the orchestrator threads in (§2.9); transfer
+        # The wall-clock Aborter the orchestrator threads in (AR-2§2.9); transfer
         # subprocesses register with it so a timeout can kill them. A job built
         # outside the orchestrator — tests, the interactive path — gets a fresh
         # no-op Aborter (never fired) and so spawns like plain subprocess.
@@ -91,8 +91,8 @@ class BackupJob:
             return RsyncBackupJob(name, job, cfg.ssh, aborter=aborter)
         if job.type == config.BackupType.ZFS:
             assert cfg.ssh is not None
-            # ZfsBackupJob needs the global fqdn (for the §2.2 sync-snap name)
-            # and the global sync-snap prefix (§4.6), neither of which lives on
+            # ZfsBackupJob needs the global fqdn (for the AR-2§2.2 sync-snap name)
+            # and the global sync-snap prefix (AR-2§4.6), neither of which lives on
             # the per-job config — thread them from the Config here.
             return ZfsBackupJob(
                 name,
@@ -107,14 +107,14 @@ class BackupJob:
             return ResticB2BackupJob(name, job, cfg.restic, aborter=aborter)
         raise ValueError(f"{name} has unknown job type {job.type.value}")
 
-    # ---- RAII (spec §2.4.1) ---------------------------------------------
+    # ---- RAII (spec AR-1§2.4.1) ---------------------------------------------
 
     def __enter__(self) -> Self:
         if self._invalidated:
             raise RuntimeError("BackupJob already used")
         # The job dir holds only capture files and rendered scripts (secret
-        # material lives under /run, §4.3). resolve(strict=True) keeps the
-        # later is_relative_to containment checks sound (§2.5.1).
+        # material lives under /run, AR-1§4.3). resolve(strict=True) keeps the
+        # later is_relative_to containment checks sound (AR-1§2.5.1).
         self._tmp_dir = Path(
             tempfile.mkdtemp(suffix=self.name, prefix="backups")
         ).resolve(strict=True)
@@ -155,7 +155,7 @@ class BackupJob:
     ) -> None:
         raise NotImplementedError
 
-    # ---- generic runner (spec §2.4.2, §2.5) -----------------------------
+    # ---- generic runner (spec AR-1§2.4.2, AR-1§2.5) -----------------------------
 
     def _log_failure(self, msg: str) -> BackupResult:
         assert self._result is not None
@@ -175,7 +175,7 @@ class BackupJob:
         # The configured AbsolutePath/None for this phase+action (no getattr).
         # mypy narrows each enum through the `is` checks, so the assert_never
         # arms make a new HookPhase/BackupAction member a compile-time error here
-        # until it is handled (spec §2.5).
+        # until it is handled (spec AR-1§2.5).
         job = self._job
         if when is HookPhase.PRE:
             if action is BackupAction.DUMP:
@@ -256,7 +256,7 @@ class BackupJob:
         if post is not None:
             ok = result.run.returncode == 0
             # local_path is the resolved transfer path (configured, or the
-            # pre-hook's override per §2.5.1) so a cleanup post-hook sees
+            # pre-hook's override per AR-1§2.5.1) so a cleanup post-hook sees
             # what was actually dumped/restored.
             self._run_post_hook(action, post, local_path, ok)
 
@@ -291,7 +291,7 @@ class BackupJob:
                 # A pre-hook gets the configured local_path; the resolved
                 # path is not known yet (the pre-hook is what may produce it).
                 # Via the Aborter so a hung hook is bounded by the wall-clock
-                # timeout (§2.9). PermissionError (a non-executable hook, EACCES)
+                # timeout (AR-2§2.9). PermissionError (a non-executable hook, EACCES)
                 # -> 126; any other OSError, incl. FileNotFoundError, -> 127.
                 pr.returncode = self._aborter.run(
                     [command],
@@ -336,13 +336,13 @@ class BackupJob:
 
 
 class SshBackupJob(BackupJob):
-    """Shared base for SSH-transport jobs (rsync, zfs), spec §1.2.
+    """Shared base for SSH-transport jobs (rsync, zfs), spec AR-2§1.2.
 
     Owns ONLY what rsync and zfs genuinely share: the cert client, the dial
-    target, and the B§3.5 sender helper (the base buys *shared secure
-    transport*, not *shared backup logic*, §0.4 decision 1). ControlMaster
+    target, and the AR-1§3.5 sender helper (the base buys *shared secure
+    transport*, not *shared backup logic*, AR-2§0.4 decision 1). ControlMaster
     machinery lives in `SshChannel` and is used by `ZfsBackupJob` only —
-    `RsyncBackupJob` lets rsync drive its own ssh (§1.2). Abstract: subclasses
+    `RsyncBackupJob` lets rsync drive its own ssh (AR-2§1.2). Abstract: subclasses
     implement `_dump`/`_restore`/`subject`/`render_interactive_scripts`.
     """
 
@@ -364,7 +364,7 @@ class SshBackupJob(BackupJob):
         self.remote_path = job.remote_path
         self.direction = job.direction
         self._ssh = ssh_config
-        self.ssh_ca = ssh_ca.Client(ssh_config)      # JIT cert minting (B§4.3)
+        self.ssh_ca = ssh_ca.Client(ssh_config)      # JIT cert minting (AR-1§4.3)
         self.private_key = ssh_config.private_key
 
     def dial_target(self) -> str:
@@ -373,8 +373,8 @@ class SshBackupJob(BackupJob):
         return self.remote_endpoint or self.remote_host
 
     def server_is_sender(self, action: BackupAction) -> bool:
-        # The B§3.5 matrix, transport-independent (rsync.py:27-36). ZFS reuses
-        # this exact function (§2.5): it is about which *end* sends data.
+        # The AR-1§3.5 matrix, transport-independent (rsync.py:27-36). ZFS reuses
+        # this exact function (AR-2§2.5): it is about which *end* sends data.
         return rsync.server_has_sender(action, self.direction)
 
 
@@ -400,9 +400,9 @@ class RsyncBackupJob(SshBackupJob):
         self._transfer(BackupAction.RESTORE, local_path)
 
     def _transfer(self, action: BackupAction, local_path: Path) -> None:
-        # §3.5 selects src/dst. The client mints a JIT cert (force-command
-        # is fixed by the role, §3.1) and runs rsync with --rsync-path
-        # carrying the base64 request marker (§3.6). Captures into
+        # AR-1§3.5 selects src/dst. The client mints a JIT cert (force-command
+        # is fixed by the role, AR-1§3.1) and runs rsync with --rsync-path
+        # carrying the base64 request marker (AR-1§3.6). Captures into
         # self._result.run.
         assert self._result is not None and self._tmp_dir is not None
         if action is BackupAction.DUMP and (
@@ -441,7 +441,7 @@ class RsyncBackupJob(SshBackupJob):
                 "INFO: rsync command: {}".format(" ".join(cmd))
             )
             # Via the Aborter (process-group leader) so the wall-clock timeout
-            # can collapse rsync AND the ssh child it forks (§2.9); a timeout
+            # can collapse rsync AND the ssh child it forks (AR-2§2.9); a timeout
             # raises JobTimeout out of here, never a nonzero return.
             rc = self._aborter.run(
                 cmd,
@@ -509,7 +509,7 @@ export CLAN_DESTINY_BACKUPS_ACTION={action.value}
 export CLAN_DESTINY_BACKUPS_LOCAL_PATH={local_path}
 export CLAN_DESTINY_BACKUPS_TMP_DIR="$d"
 
-# Hook overrides: empty = the configured hook, '-' = skip (spec §4.4).
+# Hook overrides: empty = the configured hook, '-' = skip (spec AR-1§4.4).
 PRE_HOOK="${{CLAN_DESTINY_BACKUPS_PRE_HOOK:-{pre_q}}}"
 POST_HOOK="${{CLAN_DESTINY_BACKUPS_POST_HOOK:-{post_q}}}"
 
@@ -555,7 +555,7 @@ exit "$rc"
 def _newest_snapshot(
     snapshots: tuple[zfs.Snapshot, ...],
 ) -> zfs.Snapshot | None:
-    # The createtxg-newest snapshot (receiver-assigned, unspoofable order, §2.1).
+    # The createtxg-newest snapshot (receiver-assigned, unspoofable order, AR-2§2.1).
     return max(snapshots, key=lambda s: s.createtxg) if snapshots else None
 
 
@@ -564,8 +564,8 @@ def _wait_pipeline(
     sender: subprocess.Popen[bytes],
     receiver: subprocess.Popen[bytes],
 ) -> tuple[int, int]:
-    """Wait for both ends of a §2.4 transfer pipeline through the Aborter so a
-    wall-clock timeout that kills the ends re-raises JobTimeout here (§2.9); on
+    """Wait for both ends of a AR-2§2.4 transfer pipeline through the Aborter so a
+    wall-clock timeout that kills the ends re-raises JobTimeout here (AR-2§2.9); on
     ANY exception kill BOTH so a stuck `zfs send`/`receive` is not left running
     before the unwind (the wall-clock abort already SIGKILLs the registered
     groups; systemd KillMode=control-group is the unit-level backstop). Returns
@@ -584,13 +584,13 @@ def _wait_pipeline(
 
 
 class ZfsBackupJob(SshBackupJob):
-    """ZFS replication over the locked-down SSH transport (spec §2).
+    """ZFS replication over the locked-down SSH transport (spec AR-2§2).
 
-    Drives the §2.3-§2.7 algorithm (snapshot inventory, GUID matching,
+    Drives the AR-2§2.3-AR-2§2.7 algorithm (snapshot inventory, GUID matching,
     full/incremental/resume, the client pipeline, in-band GFS retention) over a
-    single SshChannel (§1.4) and one minted cert (§1.5). restore-pull is refused
-    client-side (§2.5.3). The orchestrator's per-job isolation, wall-clock
-    timeout and per-dataset flock live OUTSIDE this class (§2.9).
+    single SshChannel (AR-2§1.4) and one minted cert (AR-2§1.5). restore-pull is refused
+    client-side (AR-2§2.5.3). The orchestrator's per-job isolation, wall-clock
+    timeout and per-dataset flock live OUTSIDE this class (AR-2§2.9).
     """
 
     def __init__(
@@ -607,10 +607,10 @@ class ZfsBackupJob(SshBackupJob):
             name, config.BackupType.ZFS, job, ssh_config, aborter=aborter
         )
         self.raw = job.zfs_raw_send
-        # The authoritative local fqdn (B§1.2) and the fleet-wide sync-snap
-        # prefix (§4.6): both come from the Config, not the per-job block, so
-        # from_name_and_config threads them in (§2.2 names sync snapshots
-        # `<prefix><fqdn>:<ts>`; §2.5.1 prunes by the prefix).
+        # The authoritative local fqdn (AR-1§1.2) and the fleet-wide sync-snap
+        # prefix (AR-2§4.6): both come from the Config, not the per-job block, so
+        # from_name_and_config threads them in (AR-2§2.2 names sync snapshots
+        # `<prefix><fqdn>:<ts>`; AR-2§2.5.1 prunes by the prefix).
         self._fqdn = fqdn
         self._sync_snap_prefix = sync_snap_prefix
 
@@ -656,7 +656,7 @@ class ZfsBackupJob(SshBackupJob):
         # zfs replication chooses its strategy (full/incremental/resume) from
         # the live snapshot inventory at run time, so — unlike the rsync script
         # — there is no static pipeline to edit; the script delegates to the
-        # production path for the single job (developer convenience, §2.8; not
+        # production path for the single job (developer convenience, AR-2§2.8; not
         # on the security-critical path, which is `_replicate`).
         cfg = shlex.quote(str(config_path))
         job_name = shlex.quote(self.name)
@@ -666,17 +666,17 @@ set -eu
 exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
 """
 
-    # ---- the algorithm (§2.3-§2.7) --------------------------------------
+    # ---- the algorithm (AR-2§2.3-AR-2§2.7) --------------------------------------
 
     def local_dataset_ready(self, action: BackupAction) -> bool:
-        """Type-aware readiness for the orchestrator preflight (§2.8).
+        """Type-aware readiness for the orchestrator preflight (AR-2§2.8).
 
         The local-dataset analogue of rsync's path health check. When the
         client is the data SENDER (dump-push), the live source dataset must
         already exist; when the client is the RECEIVER (dump-pull bootstrap,
         restore-push after a loss), the leaf is created by the local
         `zfs receive`, so only its PARENT need exist — mirroring the agent's
-        op-aware readiness (§3.3) so a first-ever backup/restore can bootstrap.
+        op-aware readiness (AR-2§3.3) so a first-ever backup/restore can bootstrap.
         """
         dataset = self._job.local_path
         if self.server_is_sender(action):
@@ -684,14 +684,14 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         return zfs.dataset_exists(dataset)
 
     def _replicate(self, action: BackupAction, local_path: Path) -> None:
-        """Drive §2.3-§2.7 over one SshChannel and one minted cert.
+        """Drive AR-2§2.3-AR-2§2.7 over one SshChannel and one minted cert.
 
         `local_path` is the local DATASET name. A pre-hook stdout path override
-        is rejected for zfs (§2.8): a hook cannot redirect a dataset send.
+        is rejected for zfs (AR-2§2.8): a hook cannot redirect a dataset send.
         """
         assert self._result is not None
 
-        # restore-pull is unsupported (§2.5.3). Refuse client-side; the agent
+        # restore-pull is unsupported (AR-2§2.5.3). Refuse client-side; the agent
         # ALSO rejects a recv on a restore (defense in depth). Pull jobs back up
         # but cannot be restored through this tool.
         if (
@@ -712,8 +712,8 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             return
 
         # One cert for the whole job; it need only be valid at CONNECTION time
-        # (§1.5). zfs send -c already compresses, so disable SSH compression
-        # (§1.4.3); SshChannel itself stays backend-agnostic.
+        # (AR-2§1.5). zfs send -c already compresses, so disable SSH compression
+        # (AR-2§1.4.3); SshChannel itself stays backend-agnostic.
         with (
             self.ssh_ca.issue_cert(
                 f"{self._fqdn}-{action.value}-{self.name}"
@@ -728,10 +728,10 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         ):
             server_sends = self.server_is_sender(action)
 
-            # dump-push creates a fresh sync snapshot locally (§2.5.1 step 1) so
+            # dump-push creates a fresh sync snapshot locally (AR-2§2.5.1 step 1) so
             # the send fixes a consistent point; it becomes the newest local
             # snapshot and thus the transfer target. The other served cells
-            # replicate an existing snapshot (§2.5.2/§2.5.3).
+            # replicate an existing snapshot (AR-2§2.5.2/AR-2§2.5.3).
             sync_short: str | None = None
             if action is BackupAction.DUMP and not server_sends:
                 sync_short = self._create_sync_snapshot()
@@ -739,9 +739,9 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
                     return  # failure already logged
 
             # Inventory both ends (snapshots + dataset-level resume token,
-            # §2.1/§2.6). The end the client does not own is reached via the
-            # `list` op (§3.3); an absent remote dataset (first run) parses to an
-            # empty inventory (the bootstrap signal, §2.3).
+            # AR-2§2.1/AR-2§2.6). The end the client does not own is reached via the
+            # `list` op (AR-2§3.3); an absent remote dataset (first run) parses to an
+            # empty inventory (the bootstrap signal, AR-2§2.3).
             local_inv = zfs.DatasetInventory.from_zfs_list(
                 self._zfs_list_local(), pinned_dataset=configured
             )
@@ -754,12 +754,12 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
                 target_short=sync_short,
             )
 
-            # In-band retention — ONLY after a SUCCESSFUL dump (§2.7); a failed
+            # In-band retention — ONLY after a SUCCESSFUL dump (AR-2§2.7); a failed
             # dump never prunes, so history is preserved while backups are
             # broken. Restore never prunes.
             if ok and action is BackupAction.DUMP:
                 if not server_sends and sync_short is not None:
-                    # dump-push: prune old local source sync snapshots (§2.5.1
+                    # dump-push: prune old local source sync snapshots (AR-2§2.5.1
                     # step 5), keeping the just-sent one (the next incr base).
                     self._prune_local_source_sync_snaps(sync_short)
                 self._apply_retention(chan, server_sends)
@@ -776,9 +776,9 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         *,
         target_short: str | None = None,
     ) -> bool:
-        """Choose the strategy (§2.3) and move the data (§2.4). Emits one
+        """Choose the strategy (AR-2§2.3) and move the data (AR-2§2.4). Emits one
         `strategy=...` line per transfer to the run log AND stderr before the
-        data moves (§2.3). On a resume that does NOT reach the target, a second
+        data moves (AR-2§2.3). On a resume that does NOT reach the target, a second
         (incremental) transfer follows with its own line — so a resume→catch-up
         run legitimately logs two lines, one per transfer. `target_short` pins
         the dump-push target to the sync snapshot we created (else a foreign
@@ -794,7 +794,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             source_inv, dest_inv = local_inv, remote_inv
 
         # 1. Resume first if the receiver left an interrupted-receive token
-        #    (§2.3 step 1, §2.6), then re-evaluate against refreshed inventories.
+        #    (AR-2§2.3 step 1, AR-2§2.6), then re-evaluate against refreshed inventories.
         if dest_inv.resume_token is not None:
             self._log_strategy("resume")
             rc = self._send_resume(
@@ -816,7 +816,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             )
 
         # 2. The target snapshot of the source. For dump-push it is EXACTLY the
-        #    sync snapshot we created (§2.5.1) — never the createtxg-newest, which
+        #    sync snapshot we created (AR-2§2.5.1) — never the createtxg-newest, which
         #    a foreign snapshotter (sanoid) could win by creating a higher-txg
         #    snapshot between our `zfs snapshot` and our `zfs list`. For
         #    dump-pull/restore-push it is the server's latest existing snapshot.
@@ -839,7 +839,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             run.returncode = 0
             return True
 
-        # 3. Strategy: incremental from the most-recent-common (§2.3 step 2),
+        # 3. Strategy: incremental from the most-recent-common (AR-2§2.3 step 2),
         #    else a full send into an empty destination (step 3), else REFUSE —
         #    never destroy — on divergent histories (step 4).
         common = source_inv.most_recent_common(dest_inv)
@@ -854,9 +854,9 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             )
             return False
 
-        # 4. Move the data (§2.4). For a dump-pull local receive, stamp the
+        # 4. Move the data (AR-2§2.4). For a dump-pull local receive, stamp the
         #    just-received snapshot with the CLIENT's clock (symmetric to the
-        #    server's stamp on dump-push, §2.5.2/§2.7); t0 is captured at
+        #    server's stamp on dump-push, AR-2§2.5.2/AR-2§2.7); t0 is captured at
         #    receive-start.
         t0 = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
         base_short = common.short if common is not None else None
@@ -875,7 +875,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
     def _zfs_list_local(self) -> str:
         # Local inventory of the job's local dataset. An absent dataset (a
         # dump-pull first run) exits non-zero with empty stdout, which parses to
-        # an empty inventory (the bootstrap signal, §2.3).
+        # an empty inventory (the bootstrap signal, AR-2§2.3).
         proc = subprocess.run(
             zfs.list_argv(self._job.local_path),
             capture_output=True,
@@ -886,7 +886,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
 
     def _run_list(self, chan: SshChannel, action: BackupAction) -> str:
         # The `list` op. The agent returns exit 0 + EMPTY stdout when the leaf is
-        # absent (the positive bootstrap signal, §3.3), so this returns "" for an
+        # absent (the positive bootstrap signal, AR-2§3.3), so this returns "" for an
         # absent dataset; it RAISES on any non-zero exit (surfacing stderr) so a
         # transient failure is never silently read as an empty inventory.
         marker = zfs.ZfsListRequest(
@@ -907,7 +907,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         return out.decode()
 
     def _create_sync_snapshot(self) -> str | None:
-        # The §2.2 sync snapshot, named `<prefix><fqdn>:<YYYYMMDDThhmmssZ>` with
+        # The AR-2§2.2 sync snapshot, named `<prefix><fqdn>:<YYYYMMDDThhmmssZ>` with
         # the timestamp generated in UTC (never naive local time). Returns the
         # short name, or None on failure (logged).
         assert self._result is not None
@@ -936,7 +936,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         target_short: str,
         base_short: str | None,
     ) -> int:
-        # The §2.4 transfer of one snapshot. `zfs send` always carries -c, plus
+        # The AR-2§2.4 transfer of one snapshot. `zfs send` always carries -c, plus
         # -w iff raw and -i @<base> iff incremental.
         if server_sends:  # server runs `zfs send`, the client receives locally
             marker = zfs.ZfsSendRequest(
@@ -968,8 +968,8 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         server_sends: bool,
         token: str,
     ) -> int:
-        # The resume send carries ONLY the token (§2.6). When the server sends,
-        # the agent re-pins the token server-side (§3.6) before streaming; when
+        # The resume send carries ONLY the token (AR-2§2.6). When the server sends,
+        # the agent re-pins the token server-side (AR-2§3.6) before streaming; when
         # the client sends (dump-push), the `zfs send -t` runs locally against
         # the client's own source — no agent re-pin needed.
         if server_sends:
@@ -1022,7 +1022,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         # dump-pull / restore-push: the server `send` op -> a local `zfs
         # receive`. A dump-pull receive writes a BACKUP dataset, hardened
         # append-only + read-only; a restore-push receive writes the client's
-        # own LIVE dataset, so it overwrites divergence with -F (§2.4).
+        # own LIVE dataset, so it overwrites divergence with -F (AR-2§2.4).
         assert self._result is not None
         run = self._result.run
         if is_backup_receive:
@@ -1060,7 +1060,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         return send_rc or recv_rc
 
     def _log_strategy(self, strategy: str) -> None:
-        # Exactly one fixed, grep-able token per transfer (§2.3), to BOTH the run
+        # Exactly one fixed, grep-able token per transfer (AR-2§2.3), to BOTH the run
         # log and stderr (the VM resume test greps stderr for `strategy=resume`).
         assert self._result is not None
         line = f"strategy={strategy}"
@@ -1069,7 +1069,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
 
     def _stamp_local_received(self, short: str, t0: int) -> None:
         # dump-pull stamps the just-received snapshot with the CLIENT's clock at
-        # receive-start (§2.5.2/§2.7); a failed stamp is a warning, not a failure
+        # receive-start (AR-2§2.5.2/AR-2§2.7); a failed stamp is a warning, not a failure
         # (an unstamped snapshot is kept by select_for_retention).
         assert self._result is not None
         rc = subprocess.call(
@@ -1083,13 +1083,13 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
                 f"(backup OK; retention will keep it)"
             )
 
-    # ---- retention (§2.7) -----------------------------------------------
+    # ---- retention (AR-2§2.7) -----------------------------------------------
 
     def _prune_local_source_sync_snaps(self, keep_short: str) -> None:
-        # dump-push step 5 (§2.5.1): destroy old `<sync_snap_prefix>*` snapshots
+        # dump-push step 5 (AR-2§2.5.1): destroy old `<sync_snap_prefix>*` snapshots
         # on the local SOURCE except the just-sent one (the next incremental
         # base). Local-only, prefix-scoped; never touches foreign snapshots. A
-        # prune failure is a warning, never a job failure (§2.7).
+        # prune failure is a warning, never a job failure (AR-2§2.7).
         assert self._result is not None
         inv = zfs.DatasetInventory.from_zfs_list(
             self._zfs_list_local(), pinned_dataset=self._job.local_path
@@ -1111,13 +1111,13 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
 
     def _apply_retention(self, chan: SshChannel, server_sends: bool) -> None:
         """Backup retention is always performed by whichever host OWNS the backup
-        copy (§2.7), driven by the job's GFS policy (count-based, no wall clock).
+        copy (AR-2§2.7), driven by the job's GFS policy (count-based, no wall clock).
         A None policy keeps everything. A prune failure is a WARNING, never a job
         failure: the data is already backed up, so we leave the run return code
-        at the transfer's own result (§2.7)."""
+        at the transfer's own result (AR-2§2.7)."""
         assert self._result is not None
         policy = self._job.zfs_retention
-        if policy is None:  # keep everything — no pruning configured (§4.3.1)
+        if policy is None:  # keep everything — no pruning configured (AR-2§4.3.1)
             return
         if not server_sends:  # dump-push: the server owns the backup dataset
             proc = chan.popen(
@@ -1137,7 +1137,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             return
         # dump-pull: the client owns the local backup dataset — local prune over
         # ALL its snapshots (replicas of the server's; no tool prefix), so
-        # name_prefix=None. The agent path stays prefix-scoped (§2.7).
+        # name_prefix=None. The agent path stays prefix-scoped (AR-2§2.7).
         inv = zfs.DatasetInventory.from_zfs_list(
             self._zfs_list_local(), pinned_dataset=self._job.local_path
         )
@@ -1251,7 +1251,7 @@ exec restic                                 \\
                 f"INFO: Executing {script_path}, see details in attached files."
             )
             # Via the Aborter (process-group leader) so the wall-clock timeout
-            # collapses restic and any child it spawns (§2.9); a timeout raises
+            # collapses restic and any child it spawns (AR-2§2.9); a timeout raises
             # JobTimeout out of here, never a nonzero return.
             rc = self._aborter.run(
                 [str(script_path)],
@@ -1291,7 +1291,7 @@ exec restic                                 \\
         config_path: Path,
     ) -> None:
         """Render self-contained restic dump/restore scripts into `dest`,
-        used by `interactive` (§4.4). restic scripts need no cert or config
+        used by `interactive` (AR-1§4.4). restic scripts need no cert or config
         path, so that argument is unused here."""
         local = Path(self._job.local_path)
         self._write_dump_script(dest, local)

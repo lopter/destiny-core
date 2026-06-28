@@ -37,7 +37,7 @@ class BackupDirection(enum.Enum):
 
 class BackupAction(enum.Enum):
     # Defined here (not in job.py) so that rsync.py and job.py can both
-    # import it without a job<->rsync import cycle (spec §2.3).
+    # import it without a job<->rsync import cycle (spec AR-1§2.3).
     DUMP = "dump"
     RESTORE = "restore"
 
@@ -60,7 +60,7 @@ class B2(BaseModel):
 
 
 def _validate_absolute_ok(path: str) -> bool:
-    # The non-raising predicate the per-type job validator (§4.4) needs; the
+    # The non-raising predicate the per-type job validator (AR-2§4.4) needs; the
     # raising AfterValidator below delegates to it so the two agree on what
     # "absolute" means.
     return path.startswith("/")
@@ -76,9 +76,9 @@ AbsolutePath = Annotated[str, pydantic.AfterValidator(_validate_absolute)]
 
 
 # A ZFS dataset name `pool[/child...]`: leading alnum, the charset the agent's
-# short-name rule (§3.4) allows extended with `/` for the hierarchy, no leading
+# short-name rule (AR-2§3.4) allows extended with `/` for the hierarchy, no leading
 # '/', no '@'/'#', no whitespace. `fullmatch` (not `match`): `$` matches before a
-# trailing newline, so `re.match` would accept "pool/foo\n" (§4.2).
+# trailing newline, so `re.match` would accept "pool/foo\n" (AR-2§4.2).
 _DATASET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:\-]*(/[A-Za-z0-9_.:\-]+)*")
 
 
@@ -90,7 +90,7 @@ def _is_dataset_name(name: str) -> bool:
     )
 
 
-# The tool's sync-snapshot prefix (§2.2, §4.6): leading alnum, a body of
+# The tool's sync-snapshot prefix (AR-2§2.2, AR-2§4.6): leading alnum, a body of
 # `alnum . _ -`, and a single required trailing `:` (the field delimiter).
 # Deliberately stricter than ZFS's `valid_char` (no space, no `%`, no embedded
 # `:` so the `<prefix><fqdn>:<ts>` name stays three clean `:`-fields).
@@ -133,7 +133,7 @@ class OpenBao(BaseModel):
     signer_role: str
 
     # The on-disk path to the backups CA public key (the `ssh-public-key`
-    # var of the clan-destiny-backups-ca generator, spec §1.4). It is an
+    # var of the clan-destiny-backups-ca generator, spec AR-1§1.4). It is an
     # AbsolutePath (not a FilePath) so config loading stays build-safe and
     # load-safe even where the file is absent.
     public_key_path: AbsolutePath
@@ -157,7 +157,7 @@ class SSH(BaseModel):
     public_key_path: pydantic.FilePath
     private_key_path: pydantic.FilePath
 
-    # base64 ed25519 key body -> fqdn that owns it (spec §1.5). It maps a
+    # base64 ed25519 key body -> fqdn that owns it (spec AR-1§1.5). It maps a
     # presented certificate's embedded host key back to the caller's fqdn.
     known_hosts: dict[str, str] = pydantic.Field(default_factory=dict)
 
@@ -176,11 +176,11 @@ class Restic(BaseModel):
 
 
 class ZfsRetention(BaseModel):
-    """Grandfather-Father-Son retention for a `zfs` job (§4.3.1).
+    """Grandfather-Father-Son retention for a `zfs` job (AR-2§4.3.1).
 
     A count of recent / daily / weekly / monthly / yearly snapshots to keep on
     the backup dataset after a successful dump. Count-based (no clock at prune
-    time, §2.7); ported from restic's ExpirePolicy. `NonNegativeInt` rejects a
+    time, AR-2§2.7); ported from restic's ExpirePolicy. `NonNegativeInt` rejects a
     negative count at decode with no hand-written validator. A `None`
     `zfs_retention` (the field default on the job) keeps every snapshot.
     """
@@ -193,12 +193,12 @@ class ZfsRetention(BaseModel):
 
 
 class ZfsSettings(BaseModel):
-    """Fleet-wide ZFS settings that are not per-job (§4.6)."""
+    """Fleet-wide ZFS settings that are not per-job (AR-2§4.6)."""
 
-    # The prefix of the tool's own sync snapshots (§2.2). Global, not per-job,
+    # The prefix of the tool's own sync snapshots (AR-2§2.2). Global, not per-job,
     # because it is the tool's fleet identity: it scopes retention's prune
-    # (§2.7), names what the client creates (§2.2), and is parsed for the drift
-    # warning (§2.5.1) — all of which must agree fleet-wide.
+    # (AR-2§2.7), names what the client creates (AR-2§2.2), and is parsed for the drift
+    # warning (AR-2§2.5.1) — all of which must agree fleet-wide.
     sync_snap_prefix: SyncSnapPrefix = "clan-destiny-backups:"
 
 
@@ -207,7 +207,7 @@ class BackupJob(BaseModel):
     direction: BackupDirection
     local_host: str
     # Absolute filesystem path for rsync/restic-b2 jobs, a ZFS dataset name for
-    # zfs jobs (§4.2). The path-vs-dataset rule is enforced per type in the
+    # zfs jobs (AR-2§4.2). The path-vs-dataset rule is enforced per type in the
     # validator below (so it is `str` here, not AbsolutePath).
     local_path: str
     remote_host: str | None = None
@@ -223,14 +223,14 @@ class BackupJob(BaseModel):
     password_path: pydantic.FilePath | None = None
     retention: str | None = None
 
-    # zfs-only knobs (§4.3, §4.3.1). `zfs_raw_send` makes `zfs send` carry `-w`
+    # zfs-only knobs (AR-2§4.3, AR-2§4.3.1). `zfs_raw_send` makes `zfs send` carry `-w`
     # so the backup target stores ciphertext and never needs the dataset key.
     # `zfs_retention` is the GFS policy; None keeps every snapshot. Both are
     # rejected on non-zfs jobs by the validator.
     zfs_raw_send: bool = False
     zfs_retention: ZfsRetention | None = None
 
-    # Pre/post hooks (spec §1.3). Each is an absolute path to a program (a
+    # Pre/post hooks (spec AR-1§1.3). Each is an absolute path to a program (a
     # Nix derivation output). AbsolutePath, not FilePath, so the path need
     # not exist in the build sandbox. Hooks are push-only (see below).
     pre_dump_command: AbsolutePath | None = None
@@ -275,9 +275,9 @@ class BackupJob(BaseModel):
             # other hosts. jobsByName is fleet-wide, so a host that does not
             # own a B2 job still carries it in its config. The requirement is
             # therefore fqdn-gated in Config.validate_config_requirements
-            # (which knows self.fqdn), not here. (§1.3/§1.6)
+            # (which knows self.fqdn), not here. (AR-1§1.3/AR-1§1.6)
 
-        # Retention fields are type-scoped (§4.4): the restic `retention`
+        # Retention fields are type-scoped (AR-2§4.4): the restic `retention`
         # duration string stays restic-b2-only; the GFS `zfs_retention` policy
         # and `zfs_raw_send` are zfs-only. Reject the cross-type misconfig early.
         if self.zfs_raw_send and self.type != BackupType.ZFS:
@@ -290,7 +290,7 @@ class BackupJob(BaseModel):
                 "restic-b2 jobs; zfs jobs use zfsRetention"
             )
 
-        # Hooks are push-only (spec §1.3): a hook runs on local_host, which
+        # Hooks are push-only (spec AR-1§1.3): a hook runs on local_host, which
         # only holds the data on a push job.
         if self.direction != BackupDirection.PUSH and any(
             (
@@ -306,32 +306,32 @@ class BackupJob(BaseModel):
 
 
 class Config(BaseModel):
-    # Authoritative local fqdn, supplied by the NixOS module (spec §1.2).
+    # Authoritative local fqdn, supplied by the NixOS module (spec AR-1§1.2).
     fqdn: str
     jobs_by_name: dict[str, BackupJob] = pydantic.Field(default_factory=dict)
     restic: Restic | None = None
     ssh: SSH | None = None
-    # Fleet-wide ZFS settings (§4.6); a default so old configs still load.
+    # Fleet-wide ZFS settings (AR-2§4.6); a default so old configs still load.
     zfs: ZfsSettings = ZfsSettings()
 
     @pydantic.model_validator(mode="after")
     def validate_config_requirements(self) -> Self:
         # Require `restic` when any restic-b2 job is local; require `ssh` when
-        # any rsync OR zfs job involves this host as client OR server (the §1.6
+        # any rsync OR zfs job involves this host as client OR server (the AR-1§1.6
         # gap fix: a pure backup server runs sshd-agent and needs ssh config yet
-        # owns no local job; zfs reuses the same ssh/OpenBao block, §4.4).
+        # owns no local job; zfs reuses the same ssh/OpenBao block, AR-2§4.4).
         restic_local = 0
         ssh_participates = 0
         # (remote_host, remote_path) must be unique across zfs jobs: two zfs
         # jobs sharing a backup dataset would interleave streams and corrupt it
-        # (§2.3, §4.4). jobsByName is fleet-wide, so this validator sees them all.
+        # (AR-2§2.3, AR-2§4.4). jobsByName is fleet-wide, so this validator sees them all.
         seen_zfs_targets: set[tuple[str, str]] = set()
         for name, job in self.jobs_by_name.items():
             if job.type == BackupType.RESTIC_B2:
                 if job.local_host == self.fqdn:
                     restic_local += 1
                     # The B2 password is this host's per-machine secret; only
-                    # require it for jobs this host actually runs (§1.6).
+                    # require it for jobs this host actually runs (AR-1§1.6).
                     if not job.password_path:
                         raise ValueError(
                             f"restic-b2 job {name} runs on this host but "
@@ -341,7 +341,7 @@ class Config(BaseModel):
                 if job.local_host == self.fqdn or job.remote_host == self.fqdn:
                     ssh_participates += 1
                 if job.type == BackupType.ZFS:
-                    # restore-pull is unsupported (§2.5.3); warn (not error —
+                    # restore-pull is unsupported (AR-2§2.5.3); warn (not error —
                     # dump-pull is valid) so it surfaces in validate-config and
                     # the Nix checkPhase. The name is only available here.
                     if job.direction == BackupDirection.PULL:
@@ -377,5 +377,5 @@ class Config(BaseModel):
 
 
 def load(filename: Path) -> Config:
-    # The fqdn now comes from the file itself (spec §1.2); no parameter.
+    # The fqdn now comes from the file itself (spec AR-1§1.2); no parameter.
     return Config.model_validate_json(filename.read_text())

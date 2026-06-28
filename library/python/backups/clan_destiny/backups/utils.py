@@ -14,7 +14,7 @@ from typing import IO
 
 # What subprocess.Popen accepts for stdin/stdout/stderr: a redirection constant
 # (subprocess.PIPE/DEVNULL are ints), an open file object (a gzip-capture pipe or
-# another process's pipe, §2.4), or None (inherit). One definition shared by
+# another process's pipe, AR-2§2.4), or None (inherit). One definition shared by
 # abort.Aborter and channel.SshChannel so the redirection contract cannot drift.
 Redirect = int | IO[bytes] | None
 
@@ -22,7 +22,7 @@ Redirect = int | IO[bytes] | None
 def run_dir() -> Path:
     # /run (tmpfs) in production: ephemeral secret material — issued certs (ssh_ca)
     # and ControlMaster sockets (channel) — must stay off persistent storage
-    # (§4.3). CLAN_DESTINY_BACKUPS_RUNDIR overrides it ONLY so non-root tests can
+    # (AR-2§4.3). CLAN_DESTINY_BACKUPS_RUNDIR overrides it ONLY so non-root tests can
     # target a writable dir; production never sets it and gets /run.
     return Path(os.environ.get("CLAN_DESTINY_BACKUPS_RUNDIR", "/run"))
 
@@ -61,7 +61,7 @@ async def check_path_health(filepath: Path) -> PathHealth:
 
 def _is_ancestor_or_equal(target: str, path: str) -> bool:
     # A path-boundary-aware prefix test so `/stash` matches `/stash/x` but NOT
-    # `/stashed` (§3.3): equal, the root, or a `/`-delimited ancestor.
+    # `/stashed` (AR-2§3.3): equal, the root, or a `/`-delimited ancestor.
     if target == path:
         return True
     if target == "/":
@@ -73,7 +73,7 @@ def declared_mountpoints(
     fstab_targets: Iterable[str],
     zfs_mountpoints: Iterable[str],
 ) -> set[str]:
-    """The set of paths that *should* host a filesystem (§3.3): fstab targets ∪
+    """The set of paths that *should* host a filesystem (AR-2§3.3): fstab targets ∪
     ZFS dataset mountpoints, dropping the non-path `none`/`legacy`/`-` values ZFS
     reports for datasets with no mountpoint."""
     declared = set(fstab_targets)
@@ -90,7 +90,7 @@ def endpoint_is_mounted(
     zfs_mountpoints: Iterable[str],
     live_mount: str | None,
 ) -> bool:
-    """The pure mount-detection policy (§3.3), fed the three enumerations so it
+    """The pure mount-detection policy (AR-2§3.3), fed the three enumerations so it
     is unit-testable without `findmnt` or a real pool.
 
     The endpoint is mounted iff the DEEPEST declared mountpoint at or above
@@ -126,7 +126,7 @@ async def _findmnt_targets(*args: str) -> tuple[int, list[str], str]:
 
 async def _zfs_mountpoints() -> list[str]:
     # Enumerate ZFS dataset mountpoints. Conditional on the `zfs` CLI being
-    # present (the `useZfs` build flag, §5.4): a zfs-free host has no `zfs`
+    # present (the `useZfs` build flag, AR-2§5.4): a zfs-free host has no `zfs`
     # binary, so FileNotFoundError degrades to fstab-only (correct — it has no
     # ZFS mounts). A `zfs` that IS present but exits non-zero is a genuine
     # pool/transport fault and is a HARD error, never silently degraded.
@@ -147,7 +147,7 @@ async def _zfs_mountpoints() -> list[str]:
 async def is_mounted(filepath: Path) -> bool:
     """Returns True if the filesystem where ``filepath`` resides is mounted.
 
-    ZFS-aware (§3.3): a backup endpoint's filesystem may be a ZFS dataset mounted
+    ZFS-aware (AR-2§3.3): a backup endpoint's filesystem may be a ZFS dataset mounted
     via its `mountpoint` property, which never appears in `/etc/fstab`. So the
     declared-mountpoint set is the union of fstab targets and `zfs list`
     mountpoints, and the decision is the pure `endpoint_is_mounted` policy.

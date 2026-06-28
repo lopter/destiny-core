@@ -1,4 +1,4 @@
-"""clan-destiny-backups hooks to back up a live QEMU VM disk (spec §2.5).
+"""clan-destiny-backups hooks to back up a live QEMU VM disk (spec AR-1§2.5).
 
 A generic, deployment-agnostic tool: the VM is located entirely by CLI flags
 (`--qmp-socket`, `--base-image`, `--overlay-file`), so any deployment can wrap
@@ -171,7 +171,7 @@ def _create_overlay_or_rollback(ctx: "_Ctx", client: qmp.QMPClient) -> None:
     """Create the overlay, and on ANY failure afterwards roll it back.
 
     The backups runner does NOT run the post-dump hook when the pre-dump hook
-    exits non-zero (spec §2.5.1, core's job.py `_run`), so a half-created
+    exits non-zero (spec AR-1§2.5.1, core's job.py `_run`), so a half-created
     overlay would dangle forever — live guest writes silently diverting off
     the base. Therefore pre-dump must undo its own overlay on every failure
     path: if anything after the snapshot raises, commit the overlay back into

@@ -1,8 +1,8 @@
-# The SHARED OpenBao + SSH-CA bring-up for BOTH backend VM tests (spec §7.4,
-# §7.5), factored out of the original self-contained nixos-test.nix so the two
+# The SHARED OpenBao + SSH-CA bring-up for BOTH backend VM tests (spec AR-2§7.4,
+# AR-2§7.5), factored out of the original self-contained nixos-test.nix so the two
 # data-plane tests (rsync, zfs) reuse one source of truth with no copy-paste.
 #
-# Two SEPARATE checks, not one merged run (§7.5): the rsync test is the
+# Two SEPARATE checks, not one merged run (AR-2§7.5): the rsync test is the
 # regression guard proving the RsyncBackupJob -> SshBackupJob refactor changed
 # nothing, so it must stay independently green and must NOT be forced to carry
 # ZFS provisioning on its node. The bring-up below is shared in SOURCE while the
@@ -13,7 +13,7 @@
 # empty extensions, the AppRole, the signer policy, TrustedUserCAKeys,
 # ExposeAuthInfo, the per-site clan-destiny-backups config, knownHosts, and the
 # ssh-keyscan into /root/.ssh/known_hosts — is IDENTICAL for both backends, which
-# is exactly the property §6/§7.4 assert: the ZFS backend rides the same
+# is exactly the property AR-2§6/AR-2§7.4 assert: the ZFS backend rides the same
 # locked-down trust model with no provisioning delta.
 #
 # Three seams the data-plane tests supply:
@@ -28,7 +28,6 @@
 {
   self,
   pkgs,
-  lib,
   backups,
   name ? "backups-ssh-transport-common",
   jobs,
@@ -86,9 +85,9 @@ let
       settings = {
         PasswordAuthentication = false;
         KbdInteractiveAuthentication = false;
-        PermitRootLogin = "yes"; # §5.7: must not be "no"
-        TrustedUserCAKeys = caPub; # §5.7
-        ExposeAuthInfo = true; # §5.7: makes SSH_USER_AUTH available
+        PermitRootLogin = "yes"; # AR-1§5.7: must not be "no"
+        TrustedUserCAKeys = caPub; # AR-1§5.7
+        ExposeAuthInfo = true; # AR-1§5.7: makes SSH_USER_AUTH available
       };
     };
 
@@ -168,7 +167,7 @@ in
           openbao.succeed(f"bao operator unseal {init['unseal_keys_b64'][0]}")
           openbao.succeed(f"bao login {init['root_token']}")
 
-      # ---- SSH CA provisioning (mirrors `backups init-ca`, §6.2) ------------
+      # ---- SSH CA provisioning (mirrors `backups init-ca`, AR-1§6.2) ------------
       with subtest("Provision the ssh-backups-ca engine, issuer and role"):
           openbao.succeed(f"bao secrets enable -path={ENGINE} ssh")
           openbao.succeed(
@@ -182,7 +181,7 @@ in
               "allowed_users": "root",
               "ttl": "1h", "max_ttl": "24h",
               "default_critical_options": {"force-command": FORCED},
-              "allowed_critical_options": "none",   # §6.3 — load-bearing
+              "allowed_critical_options": "none",   # AR-1§6.3 — load-bearing
               "default_extensions": {},
               "allowed_extensions": "",
           })
@@ -208,7 +207,7 @@ in
           return node.succeed("cat /etc/ssh/ssh_host_ed25519_key.pub").split()[1]
 
       # knownHosts maps each host-key body -> fqdn, exactly what sshd-agent looks
-      # up from the presented certificate (§1.5, §3.2, §5.6).
+      # up from the presented certificate (AR-2§1.5, AR-2§3.2, AR-1§5.6).
       known_hosts = {host_key_body(siteA): "siteA", host_key_body(siteB): "siteB"}
 
       def site_config(fqdn):
@@ -239,7 +238,7 @@ in
               node.succeed(
                   "cat > /etc/clan-destiny-backups.json <<'EOF'\n"
                   + site_config(fqdn) + "\nEOF")
-              # fqdn now comes from the file; no --fqdn (§4.2).
+              # fqdn now comes from the file; no --fqdn (AR-2§4.2).
               node.succeed("clan-destiny-backups -c /etc/clan-destiny-backups.json validate-config")
           # ssh host-key trust for the client->server hop (separate from
           # config.ssh.known_hosts, which sshd-agent uses):

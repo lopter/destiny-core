@@ -1,4 +1,4 @@
-"""Test fixtures (spec §7.2).
+"""Test fixtures (spec AR-1§7.2).
 
 Keeps the real `bao server -dev` + real `sshd -D` integration harness from
 the baseline and adapts it to the locked-down role: the `sshd-agent` role
@@ -146,7 +146,7 @@ def _run_dir(
 ) -> None:
     # ssh_ca writes ephemeral certs under /run (tmpfs) in production; under
     # pytest we run as a non-root user where /run is not writable, so point
-    # the override at a per-test directory (spec §4.3 keeps /run in prod).
+    # the override at a per-test directory (spec AR-1§4.3 keeps /run in prod).
     run_dir = tmp_path / "run"
     run_dir.mkdir(mode=0o700)
     monkeypatch.setenv("CLAN_DESTINY_BACKUPS_RUNDIR", str(run_dir))
@@ -269,7 +269,7 @@ def openbao_ssh_ca(
         auth_approle_path="approle",
         engine_path=ENGINE_PATH,
         signer_role=SIGNER_ROLE,
-        public_key_path=str(ssh_ca_keys.pub_path),  # the CA public key (§1.4)
+        public_key_path=str(ssh_ca_keys.pub_path),  # the CA public key (AR-1§1.4)
     )
 
 
@@ -298,7 +298,7 @@ def signer_role(
     signer_force_command: str,
     test_username: str,
 ) -> None:
-    """Create the locked-down sshd-agent role (spec §6.2 step 6, §7.2).
+    """Create the locked-down sshd-agent role (spec AR-1§6.2 step 6, AR-1§7.2).
 
     Depends on `openbao_ssh_ca` so the `ssh-backups-ca` engine is mounted
     before the role (under that mount) is written.

@@ -1,4 +1,4 @@
-"""Client-side ZfsBackupJob tests (spec §7.2): the op-aware readiness preflight,
+"""Client-side ZfsBackupJob tests (spec AR-2§7.2): the op-aware readiness preflight,
 the restore-pull client refusal, and the pre-hook path-override rejection.
 
 `ssh_ca.Client` is stubbed so constructing the job performs no OpenBao login; the
@@ -57,7 +57,7 @@ def _zfs_job(
 
 
 # --------------------------------------------------------------------------- #
-# Op-aware local readiness (§2.8): leaf for a sender-client, parent for a
+# Op-aware local readiness (AR-2§2.8): leaf for a sender-client, parent for a
 # receiver-client (so a dump-pull / restore-push bootstrap is not blocked).
 # --------------------------------------------------------------------------- #
 
@@ -113,7 +113,7 @@ def test_local_dataset_ready_consults_the_op_correct_seam(
 
 
 # --------------------------------------------------------------------------- #
-# restore-pull is refused client-side (§2.5.3) — no ops issued.
+# restore-pull is refused client-side (AR-2§2.5.3) — no ops issued.
 # --------------------------------------------------------------------------- #
 
 
@@ -129,7 +129,7 @@ def test_restore_pull_refused_client_side(tmp_path: Path) -> None:
 
 
 def test_restore_push_is_not_refused_at_the_guard(tmp_path: Path) -> None:
-    # A restore-PUSH job is served (§2.5.3); the early restore-pull guard must
+    # A restore-PUSH job is served (AR-2§2.5.3); the early restore-pull guard must
     # NOT fire for it. We stop it before any transport by feeding _replicate a
     # mismatched path (the pre-hook-override guard, below), proving it got PAST
     # the restore-pull check.
@@ -145,7 +145,7 @@ def test_restore_push_is_not_refused_at_the_guard(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# A pre-hook stdout path override is rejected for zfs (§2.8).
+# A pre-hook stdout path override is rejected for zfs (AR-2§2.8).
 # --------------------------------------------------------------------------- #
 
 

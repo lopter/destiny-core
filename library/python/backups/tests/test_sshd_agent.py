@@ -1,11 +1,11 @@
-"""Tests for the sshd-agent protocol (spec §3.3, §7.4).
+"""Tests for the sshd-agent protocol (spec AR-1§3.3, AR-1§7.4).
 
 Two layers:
   - error branches: fast unit tests over the click command with CliRunner +
     dobles, stubbing the one collaborator that makes each branch fire and
-    asserting the exact (normative) error string on stderr (§3.3/§3.6);
+    asserting the exact (normative) error string on stderr (AR-1§3.3/AR-1§3.6);
   - happy path: an end-to-end integration test through real sshd that proves
-    the agent authorises and execs rsync (§7.4.1).
+    the agent authorises and execs rsync (AR-1§7.4.1).
 """
 
 import os
@@ -193,7 +193,7 @@ def test_happy_path_execs_rsync(
 
 
 # --------------------------------------------------------------------------- #
-# Happy path (integration, real sshd) — spec §7.4.1
+# Happy path (integration, real sshd) — spec AR-1§7.4.1
 # --------------------------------------------------------------------------- #
 
 
@@ -245,7 +245,7 @@ def test_sshd_agent_end_to_end(
 ) -> None:
     """Client mints a cert (force-command fixed to the agent) and runs rsync
     with the request marker; the agent validates and execs `rsync --server`,
-    so the data lands under the job's remote_path. Proves §3 end to end."""
+    so the data lands under the job's remote_path. Proves AR-1§3 end to end."""
     source = tmp_path / "src"
     source.mkdir()
     (source / "file.txt").write_text("hello")

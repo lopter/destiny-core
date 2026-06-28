@@ -1,4 +1,4 @@
-"""Unit tests for the BackupJob hook lifecycle (spec §2.5). No bao/sshd.
+"""Unit tests for the BackupJob hook lifecycle (spec AR-1§2.5). No bao/sshd.
 
 Drives a minimal BackupJob subclass whose transfer is a stub, so the
 normative hook ordering / pre-hook stdout path resolution + containment /

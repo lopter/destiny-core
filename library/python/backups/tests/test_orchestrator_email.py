@@ -1,5 +1,5 @@
 """Unit tests for the orchestrator job selection and the status email
-(spec §2.6, §2.7). No bao/sshd. The suite-wide `_block_real_smtp` autouse
+(spec AR-1§2.6, AR-1§2.7). No bao/sshd. The suite-wide `_block_real_smtp` autouse
 guard (conftest.py) makes smtplib.SMTP unusable, so no test ever contacts a
 real MTA regardless of the host; tests that inspect a sent message stub
 smtplib.SMTP themselves via `_capture_sent`.

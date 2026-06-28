@@ -1,7 +1,7 @@
-"""Pure unit tests for rsync.py (spec §7.5). No fixtures, no doubles, no I/O.
+"""Pure unit tests for rsync.py (spec AR-1§7.5). No fixtures, no doubles, no I/O.
 
-They pin the §3.5 matrix, the request marker round-trip, and the default-deny
-validator (§3.7).
+They pin the AR-1§3.5 matrix, the request marker round-trip, and the default-deny
+validator (AR-1§3.7).
 """
 
 import base64

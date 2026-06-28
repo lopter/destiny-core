@@ -1,9 +1,9 @@
-# The ZFS data-plane VM test (`checks.zfs-dump-restore`, spec §7.4). It imports
+# The ZFS data-plane VM test (`checks.zfs-dump-restore`, spec AR-2§7.4). It imports
 # the shared bring-up (nixos-test-common.nix) and supplies only the three seams:
 # the ZFS storage overlay, the zfs jobs, and the matrix/negative/resume script.
 # The OpenBao + SSH-CA + role/AppRole/policy + TrustedUserCAKeys + ExposeAuthInfo
 # bring-up is IDENTICAL to the rsync test — proving the locked-down trust model
-# carries the ZFS backend with no provisioning delta (§6, §7.4).
+# carries the ZFS backend with no provisioning delta (AR-2§6, AR-2§7.4).
 #
 # Because the dump/restore CLI exits 0 even when a job fails (the orchestrator
 # emails FAILED and continues), the DATA assertions (content + matching GUID) are
@@ -30,7 +30,7 @@ import ./nixos-test-common.nix {
   };
 
   # --- seam 2: the zfs jobs (mirror the rsync pair) + one rsync job whose
-  # endpoint lives on a ZFS dataset (the §7.4.4 cross-backend is_mounted case).
+  # endpoint lives on a ZFS dataset (the AR-2§7.4.4 cross-backend is_mounted case).
   # localPath/remotePath are DATASET names for zfs jobs, filesystem paths for the
   # rsync job.
   jobs = {
@@ -59,7 +59,7 @@ import ./nixos-test-common.nix {
         keepDaily = 7;
       };
     };
-    # §7.4.4: an rsync job whose remotePath is a plain directory INSIDE a ZFS
+    # AR-2§7.4.4: an rsync job whose remotePath is a plain directory INSIDE a ZFS
     # dataset's mountpoint — the arrangement the fstab-only is_mounted got wrong.
     rsync-on-zfs = {
       type = "rsync";
@@ -72,7 +72,8 @@ import ./nixos-test-common.nix {
     };
   };
 
-  testScript = ''
+  testScript = # python
+    ''
       def guids(node, ds):
           out = node.succeed(f"zfs list -H -p -o guid -t snapshot {ds} 2>/dev/null || true")
           return set(out.split())
@@ -107,18 +108,18 @@ import ./nixos-test-common.nix {
           assert "strategy=full" in out, out
           assert guids(siteA, "tank/source") & guids(siteB, "tank/backup-from-a"), \
               "no matching GUID -> recv did not land"
-          # The backup dataset is readonly=on (§3.6): a POSIX write must fail.
+          # The backup dataset is readonly=on (AR-2§3.6): a POSIX write must fail.
           siteB.succeed("zfs mount tank/backup-from-a")
           assert "hello" in siteB.succeed("cat /tank/backup-from-a/file")
           siteB.fail("touch /tank/backup-from-a/should-fail")
-          # The just-received snapshot carries a LOCAL received_at stamp (§2.7).
+          # The just-received snapshot carries a LOCAL received_at stamp (AR-2§2.7).
           stamp = siteB.succeed(
               "zfs get -H -o value -s local "
               "net.clan-destiny.backups:received_at "
               "$(zfs list -Hp -o name -t snapshot -d 1 tank/backup-from-a | head -1)"
           ).strip()
           assert stamp.isdigit(), f"received_at not stamped: {stamp!r}"
-          # INVARIANT (§2.1, safety #1): the tool stamps received_at ONLY on
+          # INVARIANT (AR-2§2.1, safety #1): the tool stamps received_at ONLY on
           # snapshots, NEVER the dataset — so the backup dataset's own value is
           # unset (a dataset-level value would be inherited by every unstamped
           # snapshot, reopening the forge hole).
@@ -130,7 +131,7 @@ import ./nixos-test-common.nix {
           # A compromised client bypasses the tool and pipes its OWN `zfs send -p`
           # carrying a forged DATASET-level received_at — which, received, would be
           # inherited by every unstamped snapshot and make honest history evictable
-          # (§2.7/§3.7). The agent recv MUST `-x` strip it so RECEIVED_AT_PROP stays
+          # (AR-2§2.7/AR-2§3.7). The agent recv MUST `-x` strip it so RECEIVED_AT_PROP stays
           # authoritative-by-construction (safety #1). Runs here, right after cell 1
           # (a clean common base), and restores the post-cell-1 state afterward.
           sync1 = siteA.succeed(
@@ -178,7 +179,7 @@ import ./nixos-test-common.nix {
           # very shell running pgrep/pkill (its own argv contains the literal),
           # which would otherwise make `pgrep` ALWAYS find something and hang
           # `wait_until_fails`. Wait for BOTH the receive AND the dump process to
-          # die: the dump holds the per-dataset flock (§2.9), so the re-run would
+          # die: the dump holds the per-dataset flock (AR-2§2.9), so the re-run would
           # otherwise skip ("already running") instead of resuming.
           siteB.execute("pkill -9 -f '[z]fs receive'", check_return=False)
           siteB.execute("pkill -9 -f '[c]lan-destiny-backups'", check_return=False)
@@ -200,17 +201,17 @@ import ./nixos-test-common.nix {
           assert "hello" in siteA.succeed("cat /tank/source/file")
 
       # ===================================================================
-      # §7.4.1 negative cases — prove the §3 boundaries over a legit cert.
+      # AR-2§7.4.1 negative cases — prove the AR-2§3 boundaries over a legit cert.
       # The agent's _fail exits 1, so the ssh command fails; the error carries the
       # `clan-destiny-backups: {"error"…}` prefix.
       # ===================================================================
 
       with subtest("[neg] restore-pull refused (client AND agent)"):
-          # Client refuses (§2.8): the CLI exits 0 but logs the refusal.
+          # Client refuses (AR-2§2.8): the CLI exits 0 but logs the refusal.
           out = siteB.succeed(
               "clan-destiny-backups restore --job pull-a-to-b 2>&1")
           assert "restore is not supported for zfs pull jobs" in out, out
-          # Agent rejects a hand-built recv with action=restore (§3.6): the server
+          # Agent rejects a hand-built recv with action=restore (AR-2§3.6): the server
           # (siteA) would force-write its live dataset — refused.
           cert = issue_cert(siteB, "pull-a-to-b")
           out = agent_run(siteB, "siteA", cert,
@@ -238,7 +239,7 @@ import ./nixos-test-common.nix {
 
       with subtest("[neg] resume-token escape (unpinned send -t)"):
           # A send carrying a resume token whose embedded dataset is not the pinned
-          # one is rejected server-side by assert_resume_token_targets (§3.6). A
+          # one is rejected server-side by assert_resume_token_targets (AR-2§3.6). A
           # syntactically-valid but bogus token is rejected as invalid/stale; the
           # precise unpinned-dataset path is covered by the unit tests.
           cert = issue_cert(siteB, "pull-a-to-b")
@@ -257,7 +258,7 @@ import ./nixos-test-common.nix {
           assert "retention is only permitted on the dump-push server" in out, out
 
       # ===================================================================
-      # §7.4.2 GFS retention (count-based, prefix-scoped, keeps the base). The unit
+      # AR-2§7.4.2 GFS retention (count-based, prefix-scoped, keeps the base). The unit
       # tests pin the algorithm; here we prove the server-side `retention` op runs,
       # is prefix-scoped, and keeps the createtxg-newest base.
       # ===================================================================
@@ -293,7 +294,7 @@ import ./nixos-test-common.nix {
           assert len(after) < len(before), "retention pruned nothing"
 
       # ===================================================================
-      # §7.4.4 an rsync endpoint on a ZFS dataset (the cross-backend is_mounted).
+      # AR-2§7.4.4 an rsync endpoint on a ZFS dataset (the cross-backend is_mounted).
       # ===================================================================
       with subtest("[rsync-on-zfs] accepted on a mounted dataset"):
           siteB.succeed("zfs create tank/rsync-target")
@@ -316,5 +317,5 @@ import ./nixos-test-common.nix {
               "ssh -o StrictHostKeyChecking=no -i /etc/ssh/ssh_host_ed25519_key -i "
               + shlex.quote(cert) + " root@siteB " + shlex.quote(bad) + " 2>&1")
           assert "remote_path is not mounted" in out, out
-  '';
+    '';
 }

@@ -1,10 +1,10 @@
 """rsync transport: the client argv builder and the server-side validator.
 
 The client builder carries a base64 request marker via `--rsync-path`
-(spec §3.6); the server-side `validate_server_command` is a default-deny,
-rrsync-style validator (spec §3.7) used by `sshd-agent`. The dead non-mirror
+(spec AR-1§3.6); the server-side `validate_server_command` is a default-deny,
+rrsync-style validator (spec AR-1§3.7) used by `sshd-agent`. The dead non-mirror
 builders from the old `dump/rsync.py` are gone. `BackupAction` is imported
-from config.py (a leaf module) to avoid a job<->rsync import cycle (§2.3).
+from config.py (a leaf module) to avoid a job<->rsync import cycle (AR-1§2.3).
 """
 
 import base64
@@ -18,7 +18,7 @@ from pathlib import Path
 from clan_destiny.backups import config, protocol
 
 # The marker prefix and the `{jobName, action}` head decoder are shared with
-# the zfs backend via the leaf `protocol` module (§3.2); re-exported here so
+# the zfs backend via the leaf `protocol` module (AR-2§3.2); re-exported here so
 # existing callers (and tests) keep using `rsync.REQUEST_PREFIX` /
 # `rsync.decode_request`.
 REQUEST_PREFIX = protocol.REQUEST_PREFIX
@@ -33,7 +33,7 @@ def server_has_sender(
     action: config.BackupAction,
     direction: config.BackupDirection,
 ) -> bool:
-    """§3.5 matrix: the rsync *server* is the data sender (carries
+    """AR-1§3.5 matrix: the rsync *server* is the data sender (carries
     --sender) exactly for (dump, pull) and (restore, push)."""
     return (action, direction) in {
         (config.BackupAction.DUMP, config.BackupDirection.PULL),
@@ -79,7 +79,7 @@ class RsyncCommands:
         ssh_cmd = [
             "ssh",
             # Hermetic: read no ssh_config so ambient root config cannot
-            # silently redirect the connection (§1.4.3). Passed in the same
+            # silently redirect the connection (AR-2§1.4.3). Passed in the same
             # combined-string style as the other options the rsh string splits.
             "-F none",
             "-o BatchMode=yes",
@@ -106,7 +106,7 @@ class RsyncCommands:
         action: config.BackupAction,
         direction: config.BackupDirection,
     ) -> tuple[str, str]:
-        # Realise the §3.5 data-flow column. server_has_sender == True means
+        # Realise the AR-1§3.5 data-flow column. server_has_sender == True means
         # data flows remote->local, so src=remote and dst=local. ssh dials
         # the endpoint when set, else the identity (remote_host); the
         # identity itself is unchanged — only the connection target moves.
@@ -156,8 +156,8 @@ _SHORT = re.compile(r"^-[A-Za-z]*(e[0-9]*\.?[A-Za-z]*)?$")
 # `--stats` is included because our client always passes it (`_make_base`),
 # and rsync forwards it to the server so the server reports its own transfer
 # statistics. Like the other entries it carries no path and cannot change
-# rsync's mode, so it fits the §3.7 rule-4 "no-arg behaviour flag" class. (It
-# is not named in the §3.7 prose, which did not account for the client base
+# rsync's mode, so it fits the AR-1§3.7 rule-4 "no-arg behaviour flag" class. (It
+# is not named in the AR-1§3.7 prose, which did not account for the client base
 # emitting it; allowing it is required for any real transfer to validate.)
 _LONG_NOARG = {
     "--numeric-ids",
@@ -192,7 +192,7 @@ def validate_server_command(
     direction: config.BackupDirection,
     remote_path: str,
 ) -> list[str]:
-    """§3.7 default-deny validator.
+    """AR-1§3.7 default-deny validator.
 
     `argv` is `SSH_ORIGINAL_COMMAND` shlex-split with the marker token
     already popped. Returns ["rsync", *argv] on success; raises
