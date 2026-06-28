@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Self, override
 
 from clan_destiny.backups import config, rsync, ssh_ca, zfs
+from clan_destiny.backups.abort import Aborter
 from clan_destiny.backups.channel import SshChannel
 from clan_destiny.backups.result import BackupResult, ProcessResult
 from clan_destiny.backups.rsync import RsyncCommands
@@ -50,6 +51,8 @@ class BackupJob:
         name: str,
         type: config.BackupType,
         job: config.BackupJob,
+        *,
+        aborter: Aborter | None = None,
     ) -> None:
         self.name = name
         self.type = type
@@ -57,6 +60,11 @@ class BackupJob:
         self._tmp_dir: Path | None = None
         self._result: BackupResult | None = None
         self._invalidated = False
+        # The wall-clock Aborter the orchestrator threads in (§2.9); transfer
+        # subprocesses register with it so a timeout can kill them. A job built
+        # outside the orchestrator — tests, the interactive path — gets a fresh
+        # no-op Aborter (never fired) and so spawns like plain subprocess.
+        self._aborter = aborter if aborter is not None else Aborter()
 
     # ---- construction ---------------------------------------------------
 
@@ -65,13 +73,14 @@ class BackupJob:
         cls,
         name: str,
         cfg: config.Config,
+        aborter: Aborter | None = None,
     ) -> "BackupJob":
         job = cfg.jobs_by_name[name]
         if job.type == config.BackupType.RSYNC:
             assert job.remote_host is not None
             assert job.remote_path is not None
             assert cfg.ssh is not None
-            return RsyncBackupJob(name, job, cfg.ssh)
+            return RsyncBackupJob(name, job, cfg.ssh, aborter=aborter)
         if job.type == config.BackupType.ZFS:
             assert cfg.ssh is not None
             # ZfsBackupJob needs the global fqdn (for the §2.2 sync-snap name)
@@ -83,10 +92,11 @@ class BackupJob:
                 cfg.ssh,
                 fqdn=cfg.fqdn,
                 sync_snap_prefix=cfg.zfs.sync_snap_prefix,
+                aborter=aborter,
             )
         if job.type == config.BackupType.RESTIC_B2:
             assert cfg.restic is not None
-            return ResticB2BackupJob(name, job, cfg.restic)
+            return ResticB2BackupJob(name, job, cfg.restic, aborter=aborter)
         raise ValueError(f"{name} has unknown job type {job.type.value}")
 
     # ---- RAII (spec §2.4.1) ---------------------------------------------
@@ -258,7 +268,10 @@ class BackupJob:
             try:
                 # A pre-hook gets the configured local_path; the resolved
                 # path is not known yet (the pre-hook is what may produce it).
-                pr.returncode = subprocess.call(
+                # Via the Aborter so a hung hook is bounded by the wall-clock
+                # timeout (§2.9); Popen still raises FileNotFoundError /
+                # PermissionError, so the 127/126 translation is unchanged.
+                pr.returncode = self._aborter.run(
                     [command],
                     stdout=pr.stdout,
                     stderr=pr.stderr,
@@ -291,7 +304,7 @@ class BackupJob:
         self._result.post_hook = pr
         with pr.tmp_capture_files():
             try:
-                pr.returncode = subprocess.call(
+                pr.returncode = self._aborter.run(
                     [command],
                     stdout=pr.stdout,
                     stderr=pr.stderr,
@@ -327,8 +340,10 @@ class SshBackupJob(BackupJob):
         type: config.BackupType,
         job: config.BackupJob,
         ssh_config: config.SSH,
+        *,
+        aborter: Aborter | None = None,
     ) -> None:
-        super().__init__(name, type, job)
+        super().__init__(name, type, job, aborter=aborter)
         assert job.remote_host is not None and job.remote_path is not None
         self.remote_host = job.remote_host           # the authenticated identity
         # The SSH connection target (None => dial remote_host); the identity
@@ -357,8 +372,12 @@ class RsyncBackupJob(SshBackupJob):
         name: str,
         job: config.BackupJob,
         ssh_config: config.SSH,
+        *,
+        aborter: Aborter | None = None,
     ) -> None:
-        super().__init__(name, config.BackupType.RSYNC, job, ssh_config)
+        super().__init__(
+            name, config.BackupType.RSYNC, job, ssh_config, aborter=aborter
+        )
 
     @override
     def _dump(self, local_path: Path) -> None:
@@ -409,17 +428,19 @@ class RsyncBackupJob(SshBackupJob):
             self._result.log.append(
                 "INFO: rsync command: {}".format(" ".join(cmd))
             )
-            try:
-                subprocess.check_call(
-                    cmd,
-                    stdout=self._result.run.stdout,
-                    stderr=self._result.run.stderr,
+            # Via the Aborter (process-group leader) so the wall-clock timeout
+            # can collapse rsync AND the ssh child it forks (§2.9); a timeout
+            # raises JobTimeout out of here, never a nonzero return.
+            rc = self._aborter.run(
+                cmd,
+                stdout=self._result.run.stdout,
+                stderr=self._result.run.stderr,
+            )
+            if rc != 0:
+                self._result.log.append(
+                    f"ERROR: rsync failed with exit code {rc}"
                 )
-            except subprocess.CalledProcessError as ex:
-                self._result.log.append(f"ERROR: rsync failed:\n\n{ex}")
-                self._result.run.returncode = ex.returncode
-            else:
-                self._result.run.returncode = 0
+            self._result.run.returncode = rc
 
     @override
     def subject(self, status: str) -> str:
@@ -527,17 +548,19 @@ def _newest_snapshot(
 
 
 def _wait_pipeline(
+    aborter: Aborter,
     sender: "subprocess.Popen[bytes]",
     receiver: "subprocess.Popen[bytes]",
 ) -> tuple[int, int]:
-    """Wait for both ends of a §2.4 transfer pipeline; on ANY exception (e.g. a
-    JobTimeout SIGALRM landing on a blocking `.wait()`, §2.9) kill BOTH so a
-    stuck `zfs send`/`receive` is not left running before the unwind (the
-    systemd KillMode=control-group is the unit-level backstop). Returns
+    """Wait for both ends of a §2.4 transfer pipeline through the Aborter so a
+    wall-clock timeout that kills the ends re-raises JobTimeout here (§2.9); on
+    ANY exception kill BOTH so a stuck `zfs send`/`receive` is not left running
+    before the unwind (the wall-clock abort already SIGKILLs the registered
+    groups; systemd KillMode=control-group is the unit-level backstop). Returns
     (send_rc, recv_rc)."""
     try:
-        recv_rc = receiver.wait()
-        send_rc = sender.wait()
+        recv_rc = aborter.wait(receiver)
+        send_rc = aborter.wait(sender)
     except BaseException:
         for proc in (sender, receiver):
             try:
@@ -566,8 +589,11 @@ class ZfsBackupJob(SshBackupJob):
         *,
         fqdn: str,
         sync_snap_prefix: str,
+        aborter: Aborter | None = None,
     ) -> None:
-        super().__init__(name, config.BackupType.ZFS, job, ssh_config)
+        super().__init__(
+            name, config.BackupType.ZFS, job, ssh_config, aborter=aborter
+        )
         self.raw = job.zfs_raw_send
         # The authoritative local fqdn (B§1.2) and the fleet-wide sync-snap
         # prefix (§4.6): both come from the Config, not the per-job block, so
@@ -684,6 +710,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
                 dial_target=self.dial_target(),
                 identity_files=[self.private_key, cert],
                 ssh_options=["-o", "Compression=no"],
+                aborter=self._aborter,
             ) as chan,
             self._result.run.tmp_capture_files(),
         ):
@@ -859,7 +886,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        out, err = proc.communicate()
+        out, err = self._aborter.communicate(proc)
         if proc.returncode != 0:
             raise RuntimeError(
                 f"`list` op for {self.remote_path} failed: "
@@ -955,7 +982,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         # dump-push: local `zfs send` -> the server `recv` op (append-only).
         assert self._result is not None
         run = self._result.run
-        sender = subprocess.Popen(
+        sender = self._aborter.spawn(
             send_argv, stdout=subprocess.PIPE, stderr=run.stderr
         )
         assert sender.stdout is not None
@@ -970,7 +997,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             # Close our copy of the read end so the receiver sees EOF when the
             # sender finishes (only the receiver's dup then remains).
             sender.stdout.close()
-        send_rc, recv_rc = _wait_pipeline(sender, receiver)
+        send_rc, recv_rc = _wait_pipeline(self._aborter, sender, receiver)
         return send_rc or recv_rc
 
     def _pipe_op_send_to_local(
@@ -1009,7 +1036,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         )
         assert sender.stdout is not None
         try:
-            receiver = subprocess.Popen(
+            receiver = self._aborter.spawn(
                 recv_argv,
                 stdin=sender.stdout,
                 stdout=run.stdout,
@@ -1017,7 +1044,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
             )
         finally:
             sender.stdout.close()
-        send_rc, recv_rc = _wait_pipeline(sender, receiver)
+        send_rc, recv_rc = _wait_pipeline(self._aborter, sender, receiver)
         return send_rc or recv_rc
 
     def _log_strategy(self, strategy: str) -> None:
@@ -1089,7 +1116,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )
-            _, err = proc.communicate()
+            _, err = self._aborter.communicate(proc)
             if proc.returncode != 0:
                 self._result.log.append(
                     "WARNING: retention prune failed (backup OK): "
@@ -1133,8 +1160,12 @@ class ResticB2BackupJob(BackupJob):
         name: str,
         job: config.BackupJob,
         restic_details: config.Restic,
+        *,
+        aborter: Aborter | None = None,
     ) -> None:
-        super().__init__(name, config.BackupType.RESTIC_B2, job)
+        super().__init__(
+            name, config.BackupType.RESTIC_B2, job, aborter=aborter
+        )
         assert job.password_path is not None and job.retention is not None
         bucket = restic_details.b2.bucket
         self.repository: str = f"b2:{bucket}:{name}"
@@ -1207,19 +1238,19 @@ exec restic                                 \\
             self._result.log.append(
                 f"INFO: Executing {script_path}, see details in attached files."
             )
-            try:
-                subprocess.check_call(
-                    [str(script_path)],
-                    stdout=self._result.run.stdout,
-                    stderr=self._result.run.stderr,
-                )
-            except subprocess.CalledProcessError as ex:
+            # Via the Aborter (process-group leader) so the wall-clock timeout
+            # collapses restic and any child it spawns (§2.9); a timeout raises
+            # JobTimeout out of here, never a nonzero return.
+            rc = self._aborter.run(
+                [str(script_path)],
+                stdout=self._result.run.stdout,
+                stderr=self._result.run.stderr,
+            )
+            if rc != 0:
                 self._result.log.append(
-                    f'ERROR: "{script_path}" failed:\n\n{ex}'
+                    f'ERROR: "{script_path}" failed with exit code {rc}'
                 )
-                self._result.run.returncode = ex.returncode
-            else:
-                self._result.run.returncode = 0
+            self._result.run.returncode = rc
 
     @override
     def _dump(self, local_path: Path) -> None:

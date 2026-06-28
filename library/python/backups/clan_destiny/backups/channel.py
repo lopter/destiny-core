@@ -28,6 +28,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, Self
 
+from clan_destiny.backups.abort import Aborter
+
 # What subprocess.Popen accepts for stdin/stdout/stderr: a redirection constant
 # (subprocess.PIPE/DEVNULL are ints), an open file object (the gzip-capture pipe
 # or another process's pipe, §2.4), or None (inherit). The skeleton typed these
@@ -53,6 +55,7 @@ class SshChannel:
         identity_files: Iterable[Path],
         ssh_port: int | None = None,
         ssh_options: Sequence[str] = (),
+        aborter: Aborter | None = None,
     ) -> None:
         self._dial_target = dial_target
         self._identity_files = list(identity_files)
@@ -60,6 +63,12 @@ class SshChannel:
         # Backend-specific `-o` policy (e.g. zfs: ["-o", "Compression=no"]).
         # Kept out of SshChannel so the transport stays reusable (§1.4.3).
         self._ssh_options = list(ssh_options)
+        # Every session op (the §2.4 pipeline ends, the list/retention ops) is
+        # spawned through the Aborter as a process-group leader so the per-job
+        # wall-clock timeout can kill it (§2.9). The master is NOT spawned
+        # this way — it is reaped by `-O exit` in __exit__, never group-killed.
+        # A standalone SshChannel gets a fresh, never-fired Aborter (a no-op).
+        self._aborter = aborter if aborter is not None else Aborter()
         self._sock_dir: Path | None = None
         self._socket: Path | None = None
 
@@ -162,7 +171,13 @@ class SshChannel:
         a single argv element (no shell), so it needs no quoting.
         """
         argv = self.base_ssh_argv() + [request_marker]
-        return subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr)
+        # Spawned as a process-group leader and registered with the Aborter so
+        # the wall-clock timeout (§2.9) can collapse this session — and the
+        # remote forced-command it drives — without orphaning anything. Killing
+        # it does NOT touch the persistent master (a separate `-f` daemon).
+        return self._aborter.spawn(
+            argv, stdin=stdin, stdout=stdout, stderr=stderr
+        )
 
 
 # ---- helpers (defined after their caller, the step-down rule) ------------

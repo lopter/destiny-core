@@ -19,13 +19,14 @@ import os
 import random
 import re
 import shutil
-import signal
 import subprocess
+import threading
 
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from clan_destiny.backups import config, email, utils
+from clan_destiny.backups.abort import Aborter, JobTimeout
 from clan_destiny.backups.job import BackupJob, ZfsBackupJob
 from clan_destiny.backups.result import BackupResult
 
@@ -41,10 +42,6 @@ logger = logging.getLogger("backups.orchestrator")
 # own timeout can fire. Kept conservative (6 h) so a hand-run is bounded yet a
 # real large transfer is not cut short.
 _DEFAULT_JOB_TIMEOUT_S = 6 * 60 * 60
-
-
-class JobTimeout(Exception):
-    pass
 
 
 def _job_timeout_s() -> int:
@@ -129,24 +126,43 @@ def _job_lock(job_cfg: config.BackupJob) -> Iterator[bool]:
 
 
 @contextlib.contextmanager
-def _wall_clock_timeout(seconds: int, name: str) -> Iterator[None]:
-    # SIGALRM-based wall-clock bound (§2.9). Runs in the CLI main thread, so the
-    # alarm is delivered there and interrupts the blocking transfer waits; the
-    # raised JobTimeout unwinds the job's context managers (SshChannel `-O exit`
-    # tears down the master, which collapses the pipeline) and is caught by the
-    # per-job isolation in run().
-    def _handler(signum: int, frame: object) -> None:
-        raise JobTimeout(
-            f'job "{name}" exceeded the {seconds}s wall-clock timeout'
-        )
+def _wall_clock_timeout(
+    seconds: int, name: str, aborter: Aborter
+) -> Iterator[None]:
+    # Watchdog-Timer wall-clock bound (§2.9), NOT SIGALRM: it runs off the main
+    # thread (so the orchestrator is no longer pinned to it), nests, and tears
+    # the job down by killing its process groups via `aborter.abort()` rather
+    # than raising at an arbitrary bytecode boundary. The main thread, blocked
+    # in an Aborter wait on a now-dead child, re-raises JobTimeout — caught by
+    # the per-job isolation in run() for a single FAILED email, exactly as the
+    # old signal did. `start`/`done` under one lock make the Timer's fire and
+    # the normal-completion path mutually exclusive, so a job finishing in the
+    # same instant the timer fires is not misreported (and vice versa).
+    message = f'job "{name}" exceeded the {seconds}s wall-clock timeout'
+    state_lock = threading.Lock()
+    done = False
+    fired = False
 
-    old = signal.signal(signal.SIGALRM, _handler)
-    signal.alarm(seconds)
+    def _fire() -> None:
+        nonlocal fired
+        with state_lock:
+            if done:
+                return
+            fired = True
+        logger.error("%s; aborting", message)
+        aborter.abort(message)
+
+    timer = threading.Timer(seconds, _fire)
+    timer.start()
     try:
         yield
     finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, old)
+        with state_lock:
+            done = True
+            already_fired = fired
+        timer.cancel()
+        if already_fired:
+            raise JobTimeout(message)
 
 
 def _email_not_ready(
@@ -187,9 +203,16 @@ def _run_one_job(
     hang the run unbounded (the hvac request timeout, ssh_ca, is the tighter
     bound; this is the coarse backstop); per-job isolation is in run() (§2.9).
     """
-    with _wall_clock_timeout(_job_timeout_s(), name):
+    # One Aborter per job: the timeout fires it and the job's transfer
+    # subprocesses register their process groups with it. It is passed at
+    # construction so SshChannel and the pipeline ends share this exact instance
+    # (§2.9) — the job never has it swapped underneath it.
+    aborter = Aborter()
+    with _wall_clock_timeout(_job_timeout_s(), name, aborter):
         if job_cfg.type == config.BackupType.ZFS:
-            job: BackupJob = BackupJob.from_name_and_config(name, cfg)
+            job: BackupJob = BackupJob.from_name_and_config(
+                name, cfg, aborter
+            )
             assert isinstance(job, ZfsBackupJob)
             if not job.local_dataset_ready(action):
                 _email_not_ready(
@@ -208,7 +231,7 @@ def _run_one_job(
                 )
                 _email_not_ready(name, job_cfg, action, reason)
                 return False
-            job = BackupJob.from_name_and_config(name, cfg)
+            job = BackupJob.from_name_and_config(name, cfg, aborter)
 
         with job:
             if action is config.BackupAction.DUMP:
