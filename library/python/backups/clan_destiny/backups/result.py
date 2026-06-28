@@ -9,7 +9,7 @@ import contextlib
 import logging
 import subprocess
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import BinaryIO, IO
 
@@ -35,7 +35,7 @@ class ProcessResult:
         )
 
     @contextlib.contextmanager
-    def tmp_capture_files(self) -> Iterator[None]:
+    def tmp_capture_files(self) -> Generator[None, None, None]:
         with (
             self.stdout_fname.open("wb") as ofp,
             self.stderr_fname.open("wb") as efp,

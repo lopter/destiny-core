@@ -1,28 +1,18 @@
 import contextlib
 import hvac  # type: ignore[import-untyped]
-import os
 import requests
 import tempfile
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from pathlib import Path
 from typing import Any, override
 
-from clan_destiny.backups import config
+from clan_destiny.backups import config, utils
 
 __all__ = (
     "Client",
     "Error",
 )
-
-
-# Where ephemeral certificate material is written. Defaults to /run (tmpfs):
-# keeping secrets off persistent storage is the point of the placement noted
-# in the design (spec §4.3). Overridable via CLAN_DESTINY_BACKUPS_RUNDIR only
-# so the test suite can target a tmpfs it can write to as a non-root user;
-# production never sets it and gets /run.
-def _run_dir() -> str:
-    return os.environ.get("CLAN_DESTINY_BACKUPS_RUNDIR", "/run")
 
 
 class Client:
@@ -57,7 +47,7 @@ class Client:
         self,
         id: str,
         valid_principals: Iterable[str] = ("root",),
-    ) -> Iterator[Path]:
+    ) -> Generator[Path, None, None]:
         # The client no longer dictates the server command (spec §4.3): we
         # send NO critical_options, so the role's default force-command is
         # applied and `allowed_critical_options = "none"` rejects any
@@ -86,7 +76,7 @@ class Client:
         with tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",
-            dir=_run_dir(),
+            dir=utils.run_dir(),
             prefix="clan-destiny-backups",
             delete=True,
         ) as certificate:

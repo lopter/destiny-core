@@ -10,6 +10,21 @@ import tempfile
 
 from collections.abc import Generator, Iterable
 from pathlib import Path
+from typing import IO
+
+# What subprocess.Popen accepts for stdin/stdout/stderr: a redirection constant
+# (subprocess.PIPE/DEVNULL are ints), an open file object (a gzip-capture pipe or
+# another process's pipe, §2.4), or None (inherit). One definition shared by
+# abort.Aborter and channel.SshChannel so the redirection contract cannot drift.
+Redirect = int | IO[bytes] | None
+
+
+def run_dir() -> Path:
+    # /run (tmpfs) in production: ephemeral secret material — issued certs (ssh_ca)
+    # and ControlMaster sockets (channel) — must stay off persistent storage
+    # (§4.3). CLAN_DESTINY_BACKUPS_RUNDIR overrides it ONLY so non-root tests can
+    # target a writable dir; production never sets it and gets /run.
+    return Path(os.environ.get("CLAN_DESTINY_BACKUPS_RUNDIR", "/run"))
 
 
 class PathHealth(enum.Enum):

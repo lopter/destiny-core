@@ -18,7 +18,6 @@ determined by the explicit `-o` flags below — ambient root ssh_config cannot
 alter the connection (§1.4.3).
 """
 
-import os
 import shutil
 import subprocess
 import tempfile
@@ -26,16 +25,10 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Self
+from typing import Self
 
+from clan_destiny.backups import utils
 from clan_destiny.backups.abort import Aborter
-
-# What subprocess.Popen accepts for stdin/stdout/stderr: a redirection constant
-# (subprocess.PIPE/DEVNULL are ints), an open file object (the gzip-capture pipe
-# or another process's pipe, §2.4), or None (inherit). The skeleton typed these
-# `int | None`, but the §2.4 pipeline must pass file objects, so widen to the
-# real subprocess redirection type.
-_Redirect = int | IO[bytes] | None
 
 
 class SshChannel:
@@ -47,6 +40,13 @@ class SshChannel:
                         ssh_options=["-o", "Compression=no"]) as chan:  # zfs policy
             rc = chan.popen(marker, stdin=None, stdout=pipe, stderr=err).wait()
     """
+
+    # The control-socket dir name prefix (§1.4.2). Used both to mkdtemp a fresh
+    # master's dir and to glob for orphans in sweep_stale_masters(), so the two
+    # MUST agree — one constant keeps them in lockstep.
+    _CTL_PREFIX = "clan-destiny-backups-ctl"
+    # The control socket inside that dir.
+    _SOCKET_NAME = "ctl.sock"
 
     def __init__(
         self,
@@ -75,13 +75,13 @@ class SshChannel:
     # ---- lifecycle ------------------------------------------------------
 
     def __enter__(self) -> Self:
-        # 0700 dir on tmpfs holds the control socket; the socket grants new
+        # The dir on tmpfs holds the control socket; the socket grants new
         # root-principal sessions, so it is as sensitive as the cert (§1.4.2).
+        # mkdtemp already creates it 0700 (atomic, owner-only) — no chmod needed.
         self._sock_dir = Path(
-            tempfile.mkdtemp(prefix="clan-destiny-backups-ctl", dir=_run_dir())
+            tempfile.mkdtemp(prefix=self._CTL_PREFIX, dir=utils.run_dir())
         )
-        os.chmod(self._sock_dir, 0o700)
-        self._socket = self._sock_dir / "ctl.sock"
+        self._socket = self._sock_dir / self._SOCKET_NAME
         master = [
             "ssh",
             "-F", "none",              # hermetic: read no ssh_config (§1.4.3)
@@ -134,6 +134,52 @@ class SshChannel:
         self._socket = None
         self._sock_dir = None
 
+    @classmethod
+    def sweep_stale_masters(cls) -> None:
+        """Reap ONLY provably-dead orphaned ControlMaster sockets at startup
+        (§1.4.2). A SIGKILL (OOM killer, `systemctl kill -s KILL`) skips
+        `__exit__`, leaving a `clan-destiny-backups-ctl*` dir whose backgrounded
+        master can survive holding a live root-principal transport. This is
+        SshChannel-specific cleanup, so it lives with the class that creates the
+        sockets, not in the orchestrator.
+
+        Because the job lock is per-DATASET, several `clan-destiny-backups`
+        invocations legitimately run concurrently, each with its OWN live control
+        socket — so this must NEVER blanket-wipe (safety #3). It acts only on a
+        socket that FAILS `ssh -O check` (a dead master) and leaves every live
+        socket untouched: a live socket is either a concurrent run (must keep) or
+        a live orphan (bounded by ControlPersist/ServerAlive, §1.4). Best-effort;
+        never raises into the run.
+        """
+        for ctl_dir in utils.run_dir().glob(f"{cls._CTL_PREFIX}*"):
+            socket = ctl_dir / cls._SOCKET_NAME
+            # One is_socket() check replaces the old isdir()+exists() pair: it is
+            # False for a non-dir match, a dir still mid-setup, or a crash before
+            # socket creation — none of which is a live credential. Only a real
+            # (even orphaned) master leaves a genuine socket file behind.
+            if not socket.is_socket():
+                continue
+            # `-O check` queries the control socket directly (no network); the
+            # host arg is vestigial when -S is explicit. Non-zero exit => dead.
+            alive = (
+                subprocess.call(
+                    ["ssh", "-F", "none", "-S", str(socket),
+                     "-O", "check", "localhost"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                == 0
+            )
+            if alive:
+                continue  # concurrent run or bounded live orphan — leave it
+            subprocess.call(
+                ["ssh", "-F", "none", "-S", str(socket),
+                 "-O", "exit", "localhost"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            shutil.rmtree(ctl_dir, ignore_errors=True)
+
     # ---- ops ------------------------------------------------------------
 
     def _control_alive(self) -> bool:
@@ -158,9 +204,9 @@ class SshChannel:
         self,
         request_marker: str,
         *,
-        stdin: _Redirect,
-        stdout: _Redirect,
-        stderr: _Redirect,
+        stdin: utils.Redirect,
+        stdout: utils.Redirect,
+        stderr: utils.Redirect,
     ) -> subprocess.Popen[bytes]:
         """Open one session channel carrying `request_marker` as its command.
 
@@ -185,10 +231,3 @@ class SshChannel:
 
 class SshChannelError(Exception):
     pass
-
-
-def _run_dir() -> str:
-    # Same placement/override as ssh_ca._run_dir (ssh_ca.py:24-25): /run in
-    # production; CLAN_DESTINY_BACKUPS_RUNDIR only so non-root tests can target
-    # a writable tmpfs.
-    return os.environ.get("CLAN_DESTINY_BACKUPS_RUNDIR", "/run")

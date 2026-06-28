@@ -8,7 +8,7 @@ here; per-type transfer knowledge lives in the subclasses.
 """
 
 import datetime
-import errno
+import enum
 import gzip
 import logging
 import os
@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 from pathlib import Path
-from typing import Self, override
+from typing import Self, assert_never, override
 
 from clan_destiny.backups import config, rsync, ssh_ca, zfs
 from clan_destiny.backups.abort import Aborter
@@ -35,6 +35,13 @@ logger = logging.getLogger("backups.job")
 # rsync.py and job.py can both import it without a job<->rsync import cycle
 # (spec §2.3); re-exported here for convenience.
 BackupAction = config.BackupAction
+
+
+class HookPhase(enum.Enum):
+    """Which side of a transfer a hook runs on (spec §2.5)."""
+
+    PRE = "pre"
+    POST = "post"
 
 
 def _read_gzip_text(path: Path) -> str:
@@ -68,6 +75,7 @@ class BackupJob:
 
     # ---- construction ---------------------------------------------------
 
+    # quoted fwd ref: enclosing class unbound mid-body; needs py3.14/PEP 649.
     @classmethod
     def from_name_and_config(
         cls,
@@ -163,11 +171,25 @@ class BackupJob:
             self._result.run.returncode = 1
         return self._result
 
-    def _hook_for(self, action: BackupAction, when: str) -> str | None:
-        # when in {"pre", "post"}; returns the configured AbsolutePath/None.
-        attr = f"{when}_{action.value}_command"  # e.g. pre_dump_command
-        value: str | None = getattr(self._job, attr)
-        return value
+    def _hook_for(self, action: BackupAction, when: HookPhase) -> str | None:
+        # The configured AbsolutePath/None for this phase+action (no getattr).
+        # mypy narrows each enum through the `is` checks, so the assert_never
+        # arms make a new HookPhase/BackupAction member a compile-time error here
+        # until it is handled (spec §2.5).
+        job = self._job
+        if when is HookPhase.PRE:
+            if action is BackupAction.DUMP:
+                return job.pre_dump_command
+            if action is BackupAction.RESTORE:
+                return job.pre_restore_command
+            assert_never(action)
+        if when is HookPhase.POST:
+            if action is BackupAction.DUMP:
+                return job.post_dump_command
+            if action is BackupAction.RESTORE:
+                return job.post_restore_command
+            assert_never(action)
+        assert_never(when)
 
     def _resolve_local_path(
         self,
@@ -206,7 +228,7 @@ class BackupJob:
         result = self._result
         configured = Path(self._job.local_path)
 
-        pre = self._hook_for(action, "pre")
+        pre = self._hook_for(action, HookPhase.PRE)
         if pre is None:
             local_path = configured
         else:
@@ -230,7 +252,7 @@ class BackupJob:
         else:
             self._restore(local_path)
 
-        post = self._hook_for(action, "post")
+        post = self._hook_for(action, HookPhase.POST)
         if post is not None:
             ok = result.run.returncode == 0
             # local_path is the resolved transfer path (configured, or the
@@ -269,24 +291,19 @@ class BackupJob:
                 # A pre-hook gets the configured local_path; the resolved
                 # path is not known yet (the pre-hook is what may produce it).
                 # Via the Aborter so a hung hook is bounded by the wall-clock
-                # timeout (§2.9); Popen still raises FileNotFoundError /
-                # PermissionError, so the 127/126 translation is unchanged.
+                # timeout (§2.9). PermissionError (a non-executable hook, EACCES)
+                # -> 126; any other OSError, incl. FileNotFoundError, -> 127.
                 pr.returncode = self._aborter.run(
                     [command],
                     stdout=pr.stdout,
                     stderr=pr.stderr,
                     env=self._hook_env(action, Path(self._job.local_path)),
                 )
-            except FileNotFoundError:
-                pr.returncode = 127
+            except PermissionError:  # must be first as it inherits from OSError
+                pr.returncode = 126
                 return None
-            except (PermissionError, OSError) as ex:
-                pr.returncode = (
-                    126
-                    if isinstance(ex, PermissionError)
-                    or getattr(ex, "errno", None) == errno.EACCES
-                    else 127
-                )
+            except OSError:
+                pr.returncode = 127
                 return None
         # Read the (gzipped) captured stdout back to learn the new path.
         printed = _read_gzip_text(pr.stdout_fname).strip()
@@ -312,15 +329,10 @@ class BackupJob:
                         action, local_path, "ok" if ok else "failed"
                     ),
                 )
-            except FileNotFoundError:
+            except PermissionError:  # must be first as it inherits from OSError
+                pr.returncode = 126
+            except OSError:
                 pr.returncode = 127
-            except (PermissionError, OSError) as ex:
-                pr.returncode = (
-                    126
-                    if isinstance(ex, PermissionError)
-                    or getattr(ex, "errno", None) == errno.EACCES
-                    else 127
-                )
 
 
 class SshBackupJob(BackupJob):
@@ -478,8 +490,8 @@ class RsyncBackupJob(SshBackupJob):
         job_name = shlex.quote(self.name)
         cfg = shlex.quote(str(config_path))
         local_path = shlex.quote(str(self._job.local_path))
-        pre = self._hook_for(action, "pre")
-        post = self._hook_for(action, "post")
+        pre = self._hook_for(action, HookPhase.PRE)
+        post = self._hook_for(action, HookPhase.POST)
         pre_q = "" if pre is None else shlex.quote(pre)
         post_q = "" if post is None else shlex.quote(post)
         return f"""#!/bin/sh
@@ -549,8 +561,8 @@ def _newest_snapshot(
 
 def _wait_pipeline(
     aborter: Aborter,
-    sender: "subprocess.Popen[bytes]",
-    receiver: "subprocess.Popen[bytes]",
+    sender: subprocess.Popen[bytes],
+    receiver: subprocess.Popen[bytes],
 ) -> tuple[int, int]:
     """Wait for both ends of a §2.4 transfer pipeline through the Aborter so a
     wall-clock timeout that kills the ends re-raises JobTimeout here (§2.9); on

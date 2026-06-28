@@ -60,7 +60,7 @@ import subprocess
 import sys
 import time
 
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, Literal, NoReturn, Self
 
 import pydantic
 from pydantic import ConfigDict, Field, TypeAdapter
@@ -182,6 +182,7 @@ class ZfsRequest(pydantic.BaseModel):
         body = base64.urlsafe_b64encode(request.encode()).decode("ascii")
         return REQUEST_PREFIX + body
 
+    # ZfsRequestT (union) is defined below; quoted fwd ref until py3.14/PEP 649.
     @classmethod
     def decode(cls, marker: str) -> "ZfsRequestT":
         """Decode a marker into the concrete op subtype via _REQUEST_ADAPTER (the
@@ -245,7 +246,7 @@ class ZfsSendRequest(ZfsRequest):
     resume_token: ResumeToken | None = None  # send -t <token>
 
     @pydantic.model_validator(mode="after")
-    def _resume_is_exclusive(self) -> "ZfsSendRequest":
+    def _resume_is_exclusive(self) -> Self:
         if self.resume_token is not None and (
             self.target or self.base or self.raw
         ):
@@ -402,7 +403,7 @@ class Snapshot:
     @classmethod
     def from_row(
         cls, name: str, guid: str, createtxg: str, creation: str, received_at: str
-    ) -> "Snapshot":
+    ) -> Self:
         """Build from one `-Hp` (tab-split) snapshot row of the `list` op. A '-' in
         the received_at column (unstamped — a stamp that failed, §2.7) -> None.
         A non-integer value (a forged received_at that somehow rode in despite the
@@ -434,7 +435,7 @@ class DatasetInventory:
     @classmethod
     def from_zfs_list(
         cls, stdout: str, *, pinned_dataset: str
-    ) -> "DatasetInventory":
+    ) -> Self:
         """Parse the output of `list_argv(pinned_dataset)`.
 
         The row whose name equals `pinned_dataset` is the filesystem row: take its
@@ -460,7 +461,7 @@ class DatasetInventory:
             )
         return cls(snapshots=tuple(snaps), resume_token=token)
 
-    def most_recent_common(self, other: "DatasetInventory") -> Snapshot | None:
+    def most_recent_common(self, other: Self) -> Snapshot | None:
         """Newest of OUR snapshots whose GUID also appears on `other` (§2.3)."""
         other_guids = {s.guid for s in other.snapshots}
         for snap in sorted(

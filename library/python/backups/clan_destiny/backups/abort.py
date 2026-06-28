@@ -33,7 +33,8 @@ import threading
 import time
 
 from collections.abc import Mapping, Sequence
-from typing import IO
+
+from clan_destiny.backups import utils
 
 logger = logging.getLogger("backups.abort")
 
@@ -46,12 +47,6 @@ def _term_grace_s() -> float:
     # A seam (mirrors orchestrator._job_timeout_s) so tests can double this to
     # 0.0 — abort() must not really sleep under test.
     return _TERM_GRACE_S
-
-
-# What subprocess.Popen accepts for stdin/stdout/stderr (mirrors channel.py): a
-# redirection constant (PIPE/DEVNULL are ints), an open file object (a gzip
-# capture pipe or another process's pipe), or None (inherit).
-_Redirect = int | IO[bytes] | None
 
 
 class JobTimeout(Exception):
@@ -119,11 +114,11 @@ class Aborter:
         self,
         argv: Sequence[str],
         *,
-        stdin: _Redirect = None,
-        stdout: _Redirect = None,
-        stderr: _Redirect = None,
+        stdin: utils.Redirect = None,
+        stdout: utils.Redirect = None,
+        stderr: utils.Redirect = None,
         env: Mapping[str, str] | None = None,
-    ) -> "subprocess.Popen[bytes]":
+    ) -> subprocess.Popen[bytes]:
         """Popen `argv` as a process-group leader and register it. Refuses (with
         `JobTimeout`) if we already aborted, so no new work starts after expiry.
         Spawning under the lock makes the register/abort handoff race-free."""
@@ -143,7 +138,7 @@ class Aborter:
             self._groups.add(proc.pid)
             return proc
 
-    def wait(self, proc: "subprocess.Popen[bytes]") -> int:
+    def wait(self, proc: subprocess.Popen[bytes]) -> int:
         """Wait for a spawned proc, deregister it, and re-raise `JobTimeout` if
         we aborted while it ran (so a killed child is reported as the timeout,
         not an ordinary failure)."""
@@ -155,7 +150,7 @@ class Aborter:
 
     def communicate(
         self,
-        proc: "subprocess.Popen[bytes]",
+        proc: subprocess.Popen[bytes],
         input: bytes | None = None,
     ) -> tuple[bytes, bytes]:
         self._require_spawned(proc)
@@ -168,9 +163,9 @@ class Aborter:
         self,
         argv: Sequence[str],
         *,
-        stdin: _Redirect = None,
-        stdout: _Redirect = None,
-        stderr: _Redirect = None,
+        stdin: utils.Redirect = None,
+        stdout: utils.Redirect = None,
+        stderr: utils.Redirect = None,
         env: Mapping[str, str] | None = None,
     ) -> int:
         return self.wait(
@@ -179,7 +174,7 @@ class Aborter:
             )
         )
 
-    def _require_spawned(self, proc: "subprocess.Popen[bytes]") -> None:
+    def _require_spawned(self, proc: subprocess.Popen[bytes]) -> None:
         # wait()/communicate() only make sense for a proc THIS Aborter spawned
         # and has not yet reaped: otherwise its group is untracked and a timeout
         # could not kill it. Asserts the spawn↔wait coupling is not bypassed.
@@ -188,7 +183,7 @@ class Aborter:
                 f"Aborter.wait/communicate on pid {proc.pid} it did not spawn"
             )
 
-    def _reap(self, proc: "subprocess.Popen[bytes]") -> None:
+    def _reap(self, proc: subprocess.Popen[bytes]) -> None:
         with self._lock:
             self._groups.discard(proc.pid)
             fired, message = self._fired, self._message

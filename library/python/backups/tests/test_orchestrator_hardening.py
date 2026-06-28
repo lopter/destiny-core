@@ -1,15 +1,25 @@
-"""Tests for the §2.9 orchestrator hardening helpers (safety #2, #3)."""
+"""Tests for the §2.9 hardening helpers (safety #2, #3).
 
+The per-dataset lock stays in the orchestrator (it serialises orchestrator runs
+over a shared dataset, not a property of a job); the stale-master sweep moved
+onto `SshChannel.sweep_stale_masters` (it is SshChannel-specific cleanup). Both
+are §2.9 orchestrator hardening, so the tests stay together here.
+"""
+
+import contextlib
 import os
+import socket
 import subprocess
 import tempfile
 
 import dobles  # type: ignore[import-untyped]
 import pytest
 
+from collections.abc import Generator
 from pathlib import Path
 
 from clan_destiny.backups import orchestrator
+from clan_destiny.backups.channel import SshChannel
 
 
 # --------------------------------------------------------------------------- #
@@ -42,6 +52,16 @@ def test_lock_name_maps_at_and_other_specials() -> None:
 # --------------------------------------------------------------------------- #
 
 
+@contextlib.contextmanager
+def _chdir(path: Path) -> Generator[None, None, None]:
+    old = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(old)
+
+
 # One case axis (the ControlMaster's state) fans out across the dir layout,
 # the `ssh -O check` probe stub and the survival expectation.
 @pytest.fixture(params=("dead-master", "live-master", "socketless"))
@@ -52,9 +72,19 @@ def sweep_case(request: pytest.FixtureRequest) -> str:
 @pytest.fixture
 def ctl_dir(sweep_case: str) -> Path:
     run_dir = Path(os.environ["CLAN_DESTINY_BACKUPS_RUNDIR"])
-    d = Path(tempfile.mkdtemp(prefix="clan-destiny-backups-ctl", dir=run_dir))
+    d = Path(tempfile.mkdtemp(prefix=SshChannel._CTL_PREFIX, dir=run_dir))
     if sweep_case != "socketless":
-        (d / "ctl.sock").write_text("")  # a stand-in for the control socket
+        # A bound AF_UNIX socket leaves a real socket file on disk (closing the
+        # fd does NOT unlink it), so Path.is_socket() sees it — the faithful
+        # stand-in for a lingering ControlMaster socket. Bind a SHORT relative
+        # name from inside the dir to dodge the ~108-char sun_path limit on
+        # long pytest paths.
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            with _chdir(d):
+                s.bind(SshChannel._SOCKET_NAME)
+        finally:
+            s.close()
     return d
 
 
@@ -84,5 +114,5 @@ def test_sweep_reaps_only_provably_dead_masters(
     ssh_probe: None,
     expected_survives: bool,
 ) -> None:
-    orchestrator._sweep_stale_masters()
+    SshChannel.sweep_stale_masters()
     assert ctl_dir.exists() is expected_survives
