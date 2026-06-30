@@ -106,6 +106,7 @@
               --bind "$HOME/.codex" "$HOME/.codex" \
               --bind-try "$HOME/.local/share/apm" "$HOME/.local/share/apm" \
               --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
+              --ro-bind-try "$HOME/.config/apm" "$HOME/.config/apm" \
               --ro-bind-try "$HOME/.config/direnv" "$HOME/.config/direnv" \
               --ro-bind-try "$HOME/.config/gh" "$HOME/.config/gh" \
               --ro-bind-try "$HOME/.config/git" "$HOME/.config/git" \
