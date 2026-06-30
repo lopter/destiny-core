@@ -378,6 +378,50 @@ class SshBackupJob(BackupJob):
         return rsync.server_has_sender(action, self.direction)
 
 
+# The cert is passed to mirror_copy as Path("__CERT__"): a placeholder we find
+# in the otherwise-finished rsync token and replace with a run-time expansion
+# of $CERT (the cert path is minted just before the transfer, AR-1§4.5).
+_CERT_SENTINEL = "__CERT__"
+# A double-quoted expansion is a complete, self-contained shell-word fragment;
+# concatenated to the shlex.quote'd literal halves around it (no whitespace
+# between), the shell folds them into one word. Double-quoted so a /run path
+# with spaces survives the shell (rsync then word-splits the --rsh value).
+_CERT_SHELL_EXPANSION = '"$CERT"'
+
+
+def _quote_rsync_command(argv: tuple[str, ...]) -> str:
+    """Shell-quote a rsync argv (from RsyncCommands) into one `/bin/sh` line.
+
+    Every token is `shlex.quote`d so it survives re-tokenisation by the shell
+    that runs the rendered interactive script — byte-for-byte the argv rsync is
+    handed when the tuple is exec'd directly (`_transfer`). This matters most
+    for the `--rsh=ssh -F none -o ... -i KEY -i CERT` token: its embedded
+    spaces would otherwise be split by the shell, handing every ssh option
+    (`-F`, `-o BatchMode=yes`, `-i ...`) to rsync instead of ssh. rsync expects
+    the whole transport command as one argument and word-splits it itself.
+
+    The cert path is minted at run time, so the token carrying `__CERT__` is
+    quoted in two literal halves around a `"$CERT"` expansion, then
+    concatenated: adjacent shell-quoting contexts with no whitespace between
+    them form a single word. This rests only on shlex.quote's *documented*
+    contract — it returns one safe shell token for its input — and on POSIX
+    word concatenation, NOT on which quote character shlex.quote happens to use
+    (single-quoting is an undocumented detail). So `$CERT` is the only thing the
+    shell expands, whatever else lives in the token (e.g. a `$` in the key path).
+    """
+    parts: list[str] = []
+    for tok in argv:
+        if _CERT_SENTINEL in tok:
+            before, _, after = tok.partition(_CERT_SENTINEL)
+            quoted = shlex.quote(before) + _CERT_SHELL_EXPANSION
+            if after:
+                quoted += shlex.quote(after)
+            parts.append(quoted)
+        else:
+            parts.append(shlex.quote(tok))
+    return " ".join(parts)
+
+
 class RsyncBackupJob(SshBackupJob):
     def __init__(
         self,
@@ -473,12 +517,12 @@ class RsyncBackupJob(SshBackupJob):
             self.remote_path,
             remote_endpoint=self.remote_endpoint,
         )
-        # mirror_copy shlex.quotes every identity file, which would render a
-        # literal '$CERT' the shell cannot expand. Pass a metachar-free
-        # sentinel (shlex.quote leaves "__CERT__" bare), then swap it for the
-        # double-quoted shell variable so the run-time cert path is used (and
-        # spaces in the /run dir are tolerated). The real host-key path keeps
-        # its proper quoting.
+        # mirror_copy emits the ssh transport as one `--rsh=ssh -F none -o ...
+        # -i KEY -i CERT` token (the value rsync word-splits itself). The cert
+        # path is minted at run time, so pass a metachar-free sentinel
+        # (shlex.quote leaves "__CERT__" bare) that _quote_rsync_command swaps
+        # for a live `$CERT` reference while quoting the token whole so the
+        # shell does not split the ssh options into rsync arguments.
         argv = commander.mirror_copy(
             action,
             self.direction,
@@ -486,7 +530,7 @@ class RsyncBackupJob(SshBackupJob):
             Path("__CERT__"),
             job_name=self.name,
         )
-        rsync_cmd = " ".join(argv).replace("__CERT__", '"$CERT"')
+        rsync_cmd = _quote_rsync_command(argv)
         job_name = shlex.quote(self.name)
         cfg = shlex.quote(str(config_path))
         local_path = shlex.quote(str(self._job.local_path))

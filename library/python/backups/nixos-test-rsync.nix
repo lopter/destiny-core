@@ -17,12 +17,11 @@
 {
   self,
   pkgs,
-  lib,
   backups,
 }:
 
 import ./nixos-test-common.nix {
-  inherit self pkgs lib backups;
+  inherit self pkgs backups;
 
   name = "rsync-dump-restore";
 
@@ -90,6 +89,33 @@ import ./nixos-test-common.nix {
           siteB.succeed("clan-destiny-backups restore --job pull-a-to-b")
           assert "v1-file1" in siteA.succeed("cat /data/source/file1.txt")
           assert "v1-nested" in siteA.succeed("cat /data/source/subdir/nested.txt")
+
+      # ---- Interactive scripts run end-to-end (shell-quoting guard) ---------
+      with subtest("interactive dump.sh/restore.sh run through a shell"):
+          # `interactive` renders dump.sh/restore.sh into a tempdir, chdirs
+          # there and execs $SHELL. Piping `exec sh ./<script>` to that shell
+          # runs the REAL rendered script non-interactively — the one path that
+          # re-tokenises the rsync command through a shell, where a mis-quoted
+          # `--rsh=ssh -F none -o ...` leaks every ssh option to rsync instead
+          # of ssh. A green transfer here is the regression guard for that bug;
+          # the unit test (test_interactive.py) guards the rendered text.
+          def run_interactive(node, job, script):
+              node.succeed(
+                  f"printf 'exec sh ./{script}\\n' "
+                  f"| clan-destiny-backups interactive {shlex.quote(job)}")
+
+          seed_source("v2")
+          siteB.succeed("rm -rf /data/pushed-from-a && mkdir -p /data/pushed-from-a")
+          run_interactive(siteA, "push-a-to-b", "dump.sh")
+          assert "v2-file1" in siteB.succeed("cat /data/pushed-from-a/file1.txt")
+          assert "v2-nested" in siteB.succeed("cat /data/pushed-from-a/subdir/nested.txt")
+
+          # restore.sh goes through the same renderer; prove it too (server is
+          # the sender here, so it exercises the --sender rsh path).
+          siteA.succeed("echo CORRUPT3 > /data/source/file1.txt")
+          run_interactive(siteA, "push-a-to-b", "restore.sh")
+          assert "v2-file1" in siteA.succeed("cat /data/source/file1.txt")
+          assert "v2-nested" in siteA.succeed("cat /data/source/subdir/nested.txt")
 
       # ---- Negative: sshd-agent rejects an out-of-bounds request ------------
       with subtest("sshd-agent rejects a request whose path escapes remote_path"):

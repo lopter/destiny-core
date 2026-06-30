@@ -1,7 +1,7 @@
 { self, ... }:
 {
   perSystem =
-    { pkgs, lib, ... }:
+    { pkgs, ... }:
     let
       # callPackage wraps the function in makeOverridable, so
       # `backups.override { useZfs = …; }` works — that is the contract the
@@ -27,7 +27,6 @@
             inherit
               self
               pkgs
-              lib
               ;
             # The AR-2§7.5 regression baseline is a NON-ZFS host (AR-2§5.4): it must use a
             # zfs-free package so the agent's ZFS-aware is_mounted finds no `zfs`
@@ -41,7 +40,6 @@
             inherit
               self
               pkgs
-              lib
               backups
               ;
           }

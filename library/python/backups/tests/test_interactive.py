@@ -1,10 +1,14 @@
 """Unit tests for the interactive script renderer (spec AR-1§4.4).
 
-The rendered rsync dump.sh/restore.sh mint a certificate just-in-time into
-"$d" and must actually *use* it: the `-i` for the cert has to be an
-expandable shell reference, not a literal `'$CERT'` (which mirror_copy's
-shlex.quote would otherwise produce).
+The rendered rsync dump.sh/restore.sh are run through a shell, so the rsync
+command must survive re-tokenisation: the whole `ssh -F none -o ... -i KEY -i
+CERT` transport has to reach rsync as ONE `--rsh=` argument (else the shell
+splits it and the ssh options are handed to rsync instead of ssh), while the
+cert path — minted just-in-time into "$d" — must stay an expandable `$CERT`
+reference (not a literal `'$CERT'` shlex.quote would otherwise produce).
 """
+
+import shlex
 
 from pathlib import Path
 
@@ -16,25 +20,56 @@ from clan_destiny.backups.job import RsyncBackupJob
 
 def test_rendered_dump_uses_expandable_cert(tmp_path: Path) -> None:
     script = _rendered(tmp_path, "dump.sh")
-    # The cert -i must be the expandable shell variable, not a literal that
-    # the shell passes through verbatim.
-    assert '-i "$CERT"' in script
-    assert "-i '$CERT'" not in script
-    assert "__CERT__" not in script
-    # The host private key keeps its proper (quoted) path.
+    # The cert path is minted at run time, so the rendered command must keep a
+    # live, expandable $CERT — not a literal the shell would pass verbatim.
+    assert "$CERT" in script
+    assert "'$CERT'" not in script  # single-quoted would not expand
+    assert "__CERT__" not in script  # the sentinel was substituted
+    # The host private key keeps its real path inside the transport command.
     assert str(tmp_path / "host") in script
 
 
 def test_rendered_restore_uses_expandable_cert(tmp_path: Path) -> None:
     script = _rendered(tmp_path, "restore.sh")
-    assert '-i "$CERT"' in script
-    assert "-i '$CERT'" not in script
+    assert "$CERT" in script
+    assert "'$CERT'" not in script
+    assert "__CERT__" not in script
+
+
+def test_rendered_rsh_survives_shell_tokenisation(tmp_path: Path) -> None:
+    # Regression guard: shlex.split mimics the shell that runs the script. The
+    # whole ssh transport must come back as a SINGLE --rsh= argument; if it is
+    # not quoted, the shell splits it and every ssh option (-F, -o ..., -i ...)
+    # is handed to rsync instead of ssh.
+    scripts = _render_both(tmp_path)
+    for name, script in scripts.items():
+        tokens = _rsync_tokens(script)
+        rsh = [t for t in tokens if t.startswith("--rsh=")]
+        assert len(rsh) == 1, (name, tokens)
+        # The transport options live INSIDE that one token, not as bare argv.
+        assert "ssh -F none" in rsh[0]
+        assert "-i $CERT" in rsh[0]
+        for leaked in ("-F", "none", "-o", "BatchMode=yes", "-i"):
+            assert leaked not in tokens, (name, leaked, tokens)
+
+
+def _rsync_tokens(script: str) -> list[str]:
+    line = next(
+        each for each in script.splitlines() if each.startswith("rsync ")
+    )
+    return shlex.split(line)
 
 
 def _rendered(tmp_path: Path, name: str) -> str:
+    return _render_both(tmp_path)[name]
+
+
+def _render_both(tmp_path: Path) -> dict[str, str]:
     ssh_config = _ssh(tmp_path)
     # RsyncBackupJob.__init__ builds an ssh_ca.Client (which would log into
-    # OpenBao); stub the constructor — rendering never uses the client.
+    # OpenBao); stub the constructor — rendering never uses the client. One
+    # render writes BOTH scripts, so the stub is set up exactly once (dobles
+    # replaces ssh_ca.Client for the test, so re-stubbing it would fail).
     client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
     expect(ssh_ca).Client.and_return(client)
     job = RsyncBackupJob("j", _rsync_job(), ssh_config)
@@ -43,7 +78,10 @@ def _rendered(tmp_path: Path, name: str) -> str:
     job.render_interactive_scripts(
         dest, config_path=tmp_path / "cfg.json"
     )
-    return (dest / name).read_text()
+    return {
+        "dump.sh": (dest / "dump.sh").read_text(),
+        "restore.sh": (dest / "restore.sh").read_text(),
+    }
 
 
 def _ssh(tmp_path: Path) -> config.SSH:

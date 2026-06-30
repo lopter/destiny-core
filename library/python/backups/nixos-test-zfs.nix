@@ -11,12 +11,11 @@
 {
   self,
   pkgs,
-  lib,
   backups,
 }:
 
 import ./nixos-test-common.nix {
-  inherit self pkgs lib backups;
+  inherit self pkgs backups;
 
   name = "zfs-dump-restore";
 
