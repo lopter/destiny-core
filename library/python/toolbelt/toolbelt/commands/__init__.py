@@ -5,6 +5,7 @@ from .pentosaurus import pentosaurus
 from .tailscale import tailscale
 from .vault import vault
 from .pikvm import pikvm
+from .udm import udm
 
 __all__ = (
     "backups",
@@ -14,4 +15,5 @@ __all__ = (
     "tailscale",
     "vault",
     "pikvm",
+    "udm",
 )

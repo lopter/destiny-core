@@ -39,7 +39,7 @@
 
           inputs'.clan-core.packages.clan-cli
 
-          openssh # ssh-keygen, used by `backups init-ca`
+          openssh # ssh-keygen (`backups init-ca`); ssh/scp (`udm reconcile`)
 
           pass
         ];
