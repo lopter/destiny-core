@@ -41,6 +41,10 @@ let
           # the ssh-ng connection to the remote builder down with it.
           doCheck = false;
         };
+        weasyprint = python-prev.weasyprint.overridePythonAttrs {
+          # Test suite segfaults on Darwin
+          doCheck = false;
+        };
       })
     ];
   };
