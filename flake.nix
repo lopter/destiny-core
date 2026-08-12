@@ -2,13 +2,6 @@
   description = "The code library supporting a Nix'ed homelab";
 
   inputs = {
-    # clan-core.url = "git+https://git.clan.lol/clan/clan-core?ref=main&shallow=1";
-    clan-core.url = "git+https://git.clan.lol/lopter/clan-core?ref=lo-mixed-systems&shallow=1";
-    # clan-core.url = "git+file:///stash/home/kal/cu/src/nix/clan-core/lo-rebase";
-    clan-core.inputs.nixpkgs.follows = "nixpkgs";
-    clan-core.inputs.flake-parts.follows = "flake-parts";
-    clan-core.inputs.treefmt-nix.follows = "treefmt-nix";
-
     flake-parts.url = "github:hercules-ci/flake-parts";
     flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
 

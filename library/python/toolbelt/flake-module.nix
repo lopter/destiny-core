@@ -30,14 +30,24 @@
           pkgs.python3Packages.types-pyyaml
         ];
 
+        # We also need to have the `clan` cli on PATH as several subcommands
+        # make calls to `clan vars {set,get}`.
+        #
+        # However taking a dependency on clan-core from this flake is
+        # undesirable because clan-core is a flake oriented towards deployments
+        # and has dependencies like nix-darwin. It makes more sense to take it
+        # as a dependency from our clan-destiny flake. For example, it is
+        # easier to pin a custom version of clan-core, where we need it in
+        # clan-destiny, rather than through destiny-core.
+        #
+        # We can wrap the toolbelt package from `clan-destiny` to add `clan`
+        # back onto its PATH.
         propagatedBuildInputs = with pkgs; [
           cfssl
 
           (inputs'.nixpkgs-unfree.legacyPackages.vault.overrideAttrs (_prev: {
             doCheck = false;
           }))
-
-          inputs'.clan-core.packages.clan-cli
 
           openssh # ssh-keygen (`backups init-ca`); ssh/scp (`udm reconcile`)
 
