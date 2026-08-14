@@ -8,9 +8,6 @@
     nixpkgs.url = "git+https://github.com/lopter/nixpkgs?ref=nixos-unstable-lo-patches&shallow=1";
     # nixpkgs.url = "git+file:///stash/home/kal/cu/src/nix/nixpkgs/nixos-unstable-lo-patches?ref=nixos-unstable-lo-patches&shallow=1";
 
-    nixpkgs-unfree.url = "github:numtide/nixpkgs-unfree";
-    nixpkgs-unfree.inputs.nixpkgs.follows = "nixpkgs";
-
     treefmt-nix.url = "github:numtide/treefmt-nix";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
 
