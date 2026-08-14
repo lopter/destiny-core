@@ -7,8 +7,8 @@
   requests,
   zope-interface,
 }:
-buildPythonPackage rec {
-  pname = "certbot-plugin-gandi";
+buildPythonPackage {
+  pname = "certbot-dns-gandi";
   version = "1.6.1";
   pyproject = true;
 
@@ -20,7 +20,7 @@ buildPythonPackage rec {
     # > In order to match the naming convention for certbot plugin, the plugin has
     # > been repackaged under a new name certbot-dns-plugin and legacy owner of
     # > the previous package will receive the new package as a dependency.
-    repo = pname;
+    repo = "certbot-plugin-gandi";
     sha256 = "sha256-xrmAaqgoq2LES9iL21uH3l8tIP5xs9t1bHyQ/XybL80=";
   };
 
