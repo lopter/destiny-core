@@ -11,7 +11,6 @@
       backups = pkgs.callPackage ./package.nix {
         useZfs = pkgs.stdenv.hostPlatform.isLinux;
       };
-      pythonPkgs = pkgs.python3Packages;
     in
     {
       apps.backups.type = "app";
@@ -48,22 +47,23 @@
 
       devShells.backups = pkgs.mkShell {
         propagatedBuildInputs = [
-          pythonPkgs.ipython
-          pythonPkgs.mypy
+          pkgs.python3Packages.ipython
+          pkgs.python3Packages.mypy
 
           backups.nativeBuildInputs
           backups.propagatedBuildInputs
         ];
 
-        shellHook = ''
-          export GIT_ROOT="$(git rev-parse --show-toplevel)"
-          export PKG_ROOT="$GIT_ROOT/library/python/backups"
-          # Add current package to PYTHONPATH
-          export PYTHONPATH="$PKG_ROOT''${PYTHONPATH:+:$PYTHONPATH:}"
+        shellHook = # bash
+          ''
+            export GIT_ROOT="$(git rev-parse --show-toplevel)"
+            export PKG_ROOT="$GIT_ROOT/library/python/backups"
+            # Add current package to PYTHONPATH
+            export PYTHONPATH="$PKG_ROOT''${PYTHONPATH:+:$PYTHONPATH:}"
 
-          # Add clan command to PATH
-          export PATH="$PKG_ROOT/bin":"$PATH"
-        '';
+            # Add clan command to PATH
+            export PATH="$PKG_ROOT/bin":"$PATH"
+          '';
       };
 
       packages.backups = backups;

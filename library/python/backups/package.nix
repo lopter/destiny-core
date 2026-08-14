@@ -23,15 +23,14 @@
   useZfs ? true,
 }:
 let
-  runtimeTools =
-    [
-      gzip
-      openssh
-      restic
-      rsync
-      util-linux
-    ]
-    ++ lib.optionals useZfs [ zfs ];
+  runtimeTools = [
+    gzip
+    openssh
+    restic
+    rsync
+    util-linux
+  ]
+  ++ lib.optionals useZfs [ zfs ];
 in
 python3Packages.buildPythonPackage {
   pname = "backups";

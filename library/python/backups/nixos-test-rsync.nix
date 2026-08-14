@@ -54,7 +54,8 @@ import ./nixos-test-common.nix {
     };
   };
 
-  testScript = ''
+  testScript = # python
+    ''
       def seed_source(tag):
           siteA.succeed("rm -rf /data/source && mkdir -p /data/source/subdir")
           siteA.succeed(f"echo {tag}-file1   > /data/source/file1.txt")
@@ -138,5 +139,5 @@ import ./nixos-test-common.nix {
           assert 'clan-destiny-backups: {"error"' in out, out
           # The legitimate paths still work afterwards (server not wedged):
           siteA.succeed("clan-destiny-backups dump --job push-a-to-b")
-  '';
+    '';
 }
