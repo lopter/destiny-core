@@ -22,7 +22,7 @@ buildPythonPackage {
     owner = "lopter";
     repo = "certbot-vault-plugin";
     rev = "v0.3.8-lo-patches";
-    sha256 = "U98ANm5YlNH4UDbPU1uvg1861N31hvb3GfAhx2zZfWM=";
+    sha256 = "sha256-LwXzk3ZkGYIs+UUETnwXNCza5g3sLaRA+B4XSON93mg=";
   };
 
   build-system = [
