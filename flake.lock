@@ -95,10 +95,10 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1786744998,
-        "narHash": "sha256-VuGbgrPMF7UdnlB9ALsoHGZKYNGoeuziKFN5dxFixVQ=",
+        "lastModified": 1787068182,
+        "narHash": "sha256-pTe29zEnckv1+RCtRd/SqwwDx12Yb1HBRlb/2lQKC10=",
         "ref": "nixos-unstable-lo-patches",
-        "rev": "3c5bd533d2050e8dd40d32435236762f22653b88",
+        "rev": "b15de051ffe808115ef05527c68f3b48740b7be9",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/lopter/nixpkgs"
