@@ -12,6 +12,7 @@
   pexpect,
   pillow,
   pymupdf,
+  pytest,
   pyyaml,
   setuptools,
   types-pyyaml,
@@ -46,6 +47,7 @@ buildPythonApplication {
 
   nativeCheckInputs = [
     boto3-stubs
+    pytest
     types-pyyaml
   ];
 

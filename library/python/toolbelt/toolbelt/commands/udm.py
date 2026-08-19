@@ -7,8 +7,10 @@ import tempfile
 
 import pexpect  # type: ignore
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
+
+from . import utils
 
 
 # Disable the *per-destination* ICMP error rate limiter that otherwise makes
@@ -41,17 +43,35 @@ def udm() -> None:
     pass
 
 
-@udm.command(name="reconcile", help="Re-apply kernel tunables to a UDM.")
+@udm.command(
+    name="reconcile",
+    help="Re-apply kernel tunables and policy routing to a UDM.",
+)
 @click.option("--host", required=True, help="UDM management IP or hostname.")
 @click.option("--user", default="root", show_default=True)
+@click.option(
+    "--routing-policy-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="JSON array of `ip rule` routing-policy rules to reconcile.",
+)
 @click.option(
     "--password-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
     help="Read the SSH password here; prompt interactively if unset.",
 )
-def reconcile(host: str, user: str, password_file: Path | None) -> None:
+def reconcile(
+    host: str,
+    user: str,
+    routing_policy_file: Path | None,
+    password_file: Path | None,
+) -> None:
     dest = f"{user}@{host}"
+    # Parse the policy before touching the network so a bad file fails fast.
+    rules = []
+    if routing_policy_file is not None:
+        rules = utils.udm.load_routing_policy(routing_policy_file)
     with _control_master(host, user, password_file) as ssh:
         body = "".join(f"{k} = {v}\n" for k, v in DEFAULT_SYSCTLS.items())
         with tempfile.NamedTemporaryFile("w", suffix=".conf") as dropin:
@@ -63,7 +83,58 @@ def reconcile(host: str, user: str, password_file: Path | None) -> None:
         subprocess.run(
             ["ssh", *ssh, dest, "sysctl", "-w", *settings], check=True,
         )
+        _reconcile_routing_policy(ssh, dest, rules)
     logging.info("Reconciled UDM %s", host)
+
+
+def _reconcile_routing_policy(
+    ssh: tuple[str, ...],
+    dest: str,
+    rules: list[utils.udm.PolicyRule],
+) -> None:
+    """Reconcile the rules against what is already installed, touching only
+    those that are missing or wrong. A steady-state run mutates nothing, so
+    it never blips traffic. A rule that must change is deleted then re-added
+    (a brief gap the kill-switch pref covers, and only on an actual change);
+    rules dropped from the policy are not pruned and clear on the next UDM
+    reboot/re-provision. The reconcile owns only the prefs it is handed, so
+    those prefs must stay clear of the ones UniFi assigns."""
+    rules_by_family: dict[utils.udm.Family, list[utils.udm.PolicyRule]] = {}
+    for rule in rules:
+        rules_by_family.setdefault(rule.family, []).append(rule)
+    for family, family_rules in rules_by_family.items():
+        installed = _rule_bodies(ssh, dest, family)
+        for rule in family_rules:
+            if installed.get(rule.priority) == rule.show_body():
+                continue  # already present and correct — leave it in place
+            subprocess.run(
+                ["ssh", *ssh, dest, *rule.del_argv()],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            subprocess.run(["ssh", *ssh, dest, *rule.add_argv()], check=True)
+
+
+def _rule_bodies(
+    ssh: tuple[str, ...],
+    dest: str,
+    family: utils.udm.Family,
+) -> dict[int, str]:
+    """Map pref -> whitespace-normalized rule body from `ip rule show` for one
+    family, so the caller can compare against PolicyRule.show_body()."""
+    shown = subprocess.run(
+        ["ssh", *ssh, dest, "ip", family.ip_flag, "rule", "show"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    bodies: dict[int, str] = {}
+    for line in shown.splitlines():
+        pref, sep, body = line.partition(":")
+        if sep and pref.strip().isdigit():
+            bodies[int(pref.strip())] = " ".join(body.split())
+    return bodies
 
 
 @contextlib.contextmanager
@@ -71,7 +142,7 @@ def _control_master(
     host: str,
     user: str,
     password_file: Path | None,
-) -> Iterator[tuple[str, ...]]:
+) -> Generator[tuple[str, ...]]:
     """Open a persistent SSH ControlMaster, authenticate once (password from
     --password-file or an interactive prompt), and yield the ssh/scp options
     that reuse it. Tear the master down on exit."""

@@ -3,4 +3,5 @@ from . import (
     pass_store,
     s3,
     tailscale,
+    udm,
 )

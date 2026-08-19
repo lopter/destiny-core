@@ -1,0 +1,6 @@
+[
+  {"family": "inet6", "priority": 32498, "iif": "br6",
+   "from": null, "action": "lookup", "table": "201.eth8"},
+  {"family": "inet6", "priority": 32499, "iif": "br6",
+   "from": null, "action": "unreachable", "table": null}
+]
