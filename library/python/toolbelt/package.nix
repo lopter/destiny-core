@@ -4,6 +4,7 @@
   buildPythonApplication,
   cfssl,
   click,
+  git,
   installShellFiles,
   openbao,
   openssh,
@@ -65,6 +66,7 @@ buildPythonApplication {
   # back onto its PATH.
   propagatedBuildInputs = [
     cfssl
+    git # `git -C` in `gitolite sync-keys`
     openbao
     openssh # ssh-keygen (`backups init-ca`); ssh/scp (`udm reconcile`)
     pass
