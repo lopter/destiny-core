@@ -11,10 +11,9 @@
         propagatedBuildInputs = [
           pkgs.python3Packages.ipython
           pkgs.python3Packages.mypy
-
-          qemu-backup-hooks.nativeBuildInputs
-          qemu-backup-hooks.propagatedBuildInputs
-        ];
+        ]
+        ++ qemu-backup-hooks.nativeBuildInputs
+        ++ qemu-backup-hooks.propagatedBuildInputs;
 
         shellHook = # bash
           ''

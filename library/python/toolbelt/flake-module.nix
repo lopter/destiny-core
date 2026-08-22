@@ -10,10 +10,9 @@
         propagatedBuildInputs = [
           pkgs.python3Packages.ipython
           pkgs.python3Packages.mypy
-
-          toolbelt.nativeBuildInputs
-          toolbelt.propagatedBuildInputs
-        ];
+        ]
+        ++ toolbelt.nativeBuildInputs
+        ++ toolbelt.propagatedBuildInputs;
 
         shellHook = # bash
           ''

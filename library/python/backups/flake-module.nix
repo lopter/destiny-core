@@ -49,10 +49,9 @@
         propagatedBuildInputs = [
           pkgs.python3Packages.ipython
           pkgs.python3Packages.mypy
-
-          backups.nativeBuildInputs
-          backups.propagatedBuildInputs
-        ];
+        ]
+        ++ backups.nativeBuildInputs
+        ++ backups.propagatedBuildInputs;
 
         shellHook = # bash
           ''

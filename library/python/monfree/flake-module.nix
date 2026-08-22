@@ -9,10 +9,9 @@
       devShells.monfree = pkgs.mkShell {
         propagatedBuildInputs = [
           pkgs.ipython
-
-          monfree.nativeBuildInputs
-          monfree.propagatedBuildInputs
-        ];
+        ]
+        ++ monfree.nativeBuildInputs
+        ++ monfree.propagatedBuildInputs;
       };
     };
 }
