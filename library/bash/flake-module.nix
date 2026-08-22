@@ -98,12 +98,12 @@
               --bind "$HOME/archives/claude" "$HOME/archives/claude" \
               --bind "$HOME/archives/projs" "$HOME/archives/projs" \
               --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
-              --bind "$HOME/src" "$HOME/src" \
-              --bind "$HOME/projs" "$HOME/projs" \
               --bind "$HOME/.cache" "$HOME/.cache" \
-              --bind "$HOME/.claude" "$HOME/.claude" \
-              --bind "$HOME/.claude.json" "$HOME/.claude.json" \
-              --bind "$HOME/.codex" "$HOME/.codex" \
+              --bind-try "$HOME/src" "$HOME/src" \
+              --bind-try "$HOME/projs" "$HOME/projs" \
+              --bind-try "$HOME/.claude" "$HOME/.claude" \
+              --bind-try "$HOME/.claude.json" "$HOME/.claude.json" \
+              --bind-try "$HOME/.codex" "$HOME/.codex" \
               --bind-try "$HOME/.local/share/apm" "$HOME/.local/share/apm" \
               --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
               --ro-bind-try "$HOME/.config/apm" "$HOME/.config/apm" \
