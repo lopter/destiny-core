@@ -102,6 +102,7 @@ repeated here.
 | `zfs receive -o property=value` sets the property on the **dataset** ("as if `zfs set` immediately before the receive"), not the snapshot — so it cannot give a per-snapshot `received_at` | `man/man8/zfs-receive.8:274-277` | §2.7 |
 | Snapshot-name charset = `alnum . : - _ <space>` (`valid_char`); `%` internal-only; `/ @ #` are delimiters; whole `pool/ds@short` ≤ 255 bytes; no leading-letter rule on snapshot components (only pools) | `module/zcommon/zfs_namecheck.c:58-65,183-295` (len `:192`; pool-only leading-letter `:439-444`); `include/sys/fs/zfs.h:88` | §3.4, §4.6 |
 | `zfs send -c` only shrinks the wire for `compression=on` datasets | `man/man8/zfs-send.8:199-228` | §2.4 |
+| `-c` without `-L` **decompresses and splits** records from datasets whose `recordsize` ever exceeded 128 KiB (`large_blocks` active), defeating `-c` on wide-record datasets — hence `-c -L` is emitted together; raw `-w` already implies large-block | `man/man8/zfs-send.8:213-219`; `module/zfs/dmu_send.c:1603-1611,1969` | §2.4 |
 | `-H -p -o` scripted/parsable output contract | `man/man8/zfs-list.8`, `zfs-get.8` | §2.1 |
 | raw send stores ciphertext; key not needed on receiver | `man/man8/zfs-send.8`; `lib/libzfs/libzfs_crypto.c` | §2.4 |
 

@@ -179,7 +179,7 @@ and connect them with `subprocess.Popen` pipes. The two shapes, by who sends:
 unsupported, §2.5.3):
 
 ```
-zfs send -c [-w] [-i @<common>] <dataset>@<target>     # local, client side
+zfs send -c -L [-w] [-i @<common>] <dataset>@<target>   # local, client side
   │  [→ mbuffer -q -m <size>]                           # OPTIONAL, client-local only
   └→ SshChannel.popen(<recv marker>, stdin=<pipe>)      # server execs `zfs receive -s -u` (append-only)
 ```
@@ -201,9 +201,17 @@ dataset, so it is `-s -F` (overwrite divergence, no read-only override). The
 read-only hardening tracks "is this a backup dataset", which for a receive means
 "is this a dump".
 
-`zfs send` always carries `-c` (compressed stream: sends already-compressed
-blocks where the dataset is compressed, a near-noop otherwise; intrinsic to the
-stream, needs no decompressor on the far side) and carries `-w` (raw) iff the
+`zfs send` always carries `-c -L`. `-c` is the compressed stream: sends
+already-compressed blocks where the dataset is compressed, a near-noop otherwise;
+intrinsic to the stream, needs no decompressor on the far side. `-L`
+(`--large-block`) keeps records larger than 128 KiB intact: without it, a dataset
+whose `recordsize` has ever exceeded 128 KiB (the `large_blocks` feature active)
+has those records **decompressed and split** into ≤128 KiB WRITE records before
+sending — silently defeating `-c` on exactly the wide-record datasets (openzfs
+`dmu_send.c:1603-1611` gates compressed-ARC reads on `!split_large_blocks`;
+`zfs-send.8:213-219`). `-L` is a no-op when `recordsize` never exceeded 128 KiB
+and redundant under `-w` (raw send implies large-block, `dmu_send.c:1969`), so it
+is passed unconditionally. The stream then carries `-w` (raw) iff the
 job's `zfs_raw_send` is set (§4.3). Raw send streams ciphertext, so the backup
 server stores encrypted blocks and never needs the dataset key — a direct
 reinforcement of the trust model (no host holds more than it needs); the
@@ -254,7 +262,7 @@ server via the `retention` op:
    dataset (first run) parses to an empty inventory → full send (§2.3, §3.3).
 3. Pick the most-recent-common snapshot by GUID against the local inventory
    (§2.3).
-4. `zfs send -c [-w] [-i @<common>] <local_dataset>@<syncsnap>` piped to the
+4. `zfs send -c -L [-w] [-i @<common>] <local_dataset>@<syncsnap>` piped to the
    `recv` op (server runs `zfs receive -s -u <remote_dataset>` — append-only, no
    `-F`). On success the **server stamps the just-received snapshot** with its own
    clock — `zfs set net.clan-destiny.backups:received_at=<t0>` where `t0` is the
@@ -286,7 +294,7 @@ existing** snapshot rather than creating a fresh one:
    data.)
 2. List local inventory of `local_dataset` (the backup copy); pick the most-
    recent-common snapshot by GUID (§2.3).
-3. `send` op (server runs `zfs send -c [-w] [-i @<common>] <remote_dataset>@<newest>`)
+3. `send` op (server runs `zfs send -c -L [-w] [-i @<common>] <remote_dataset>@<newest>`)
    piped to local `zfs receive -s -u <local_dataset>` (append-only, no `-F`). On
    success the **client stamps the just-received snapshot** with its *own* clock
    (`received_at`), symmetric to the server's stamp on dump-push (§2.5.1, §2.7) — so
@@ -318,7 +326,7 @@ receiver to discard any divergence. Only **restore × push** is supported:
 - **restore × push** (server sends): the backup lives on the server
   (`remote_dataset`, the cell-2.5.1 target). The client picks a snapshot to
   restore (default: the server's newest, from a `list` op), the `send` op streams
-  `zfs send -c [-w] [-i @<common>] <remote_dataset>@<chosen>`, and the client
+  `zfs send -c -L [-w] [-i @<common>] <remote_dataset>@<chosen>`, and the client
   receives into its own `local_dataset` with `zfs receive -s -F` — a
   **client-local** receive, off the agent. `-F` is necessary here (the live
   dataset may have diverged) and is the client overwriting *its own* data.

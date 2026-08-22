@@ -100,17 +100,17 @@ def test_recv_restore_pull_refused_message() -> None:
 @pytest.mark.parametrize(
     ("raw", "base", "expected"),
     [
-        (False, None, ["zfs", "send", "-c", "tank/backup@snap"]),
-        (True, None, ["zfs", "send", "-c", "-w", "tank/backup@snap"]),
+        (False, None, ["zfs", "send", "-c", "-L", "tank/backup@snap"]),
+        (True, None, ["zfs", "send", "-c", "-L", "-w", "tank/backup@snap"]),
         (
             False,
             "old",
-            ["zfs", "send", "-c", "-i", "@old", "tank/backup@snap"],
+            ["zfs", "send", "-c", "-L", "-i", "@old", "tank/backup@snap"],
         ),
         (
             True,
             "old",
-            ["zfs", "send", "-c", "-w", "-i", "@old", "tank/backup@snap"],
+            ["zfs", "send", "-c", "-L", "-w", "-i", "@old", "tank/backup@snap"],
         ),
     ],
     ids=["full", "raw", "incremental", "raw-incremental"],

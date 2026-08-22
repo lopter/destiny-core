@@ -36,9 +36,9 @@ no `dobles` needed. Build a `ServeContext` per case and call
   `f"{pinned}@{short}"` and `pinned` is taken from config, never from the request.
   Assert no request field can make `pinned` differ from the passed-in dataset.
 - **Flag closure.** Assert the emitted argv contains only the expected closed set
-  per op (`-c` on a non-resume send; `-w` iff `raw`; `-i @base` iff `base`; recv
+  per op (`-c -L` on a non-resume send; `-w` iff `raw`; `-i @base` iff `base`; recv
   is always exactly `-s -u -o readonly=on -o canmount=noauto` with no `-F`; `-A`
-  iff `abort`; a resume `send -t` carries *only* the token — no `-c`/`-w`/`-i`/
+  iff `abort`; a resume `send -t` carries *only* the token — no `-c`/`-L`/`-w`/`-i`/
   target), and that no other token can appear. `resume_token` with
   `target`/`base`/`raw` set is rejected; `target` absent on a non-resume send is
   rejected; `ZfsRetentionRequest` has **no** `_build_argv` (retention is not an argv

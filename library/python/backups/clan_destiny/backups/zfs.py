@@ -264,7 +264,7 @@ class ZfsSendRequest(ZfsRequest):
             return ["zfs", "send", "-t", self.resume_token]
         if self.target is None:
             raise ZfsValidationError("send requires a target snapshot")
-        argv = ["zfs", "send", "-c"]
+        argv = ["zfs", "send", "-c", "-L"]
         if self.raw:
             argv.append("-w")
         if self.base is not None:

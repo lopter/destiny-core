@@ -213,7 +213,8 @@ them as settled.
 6. **v1 is non-recursive.** One dataset per job, exact-match pinning (§3.5).
    `-R` and child datasets are out of scope.
 7. **No on-wire external compression or `mbuffer` through the forced command.**
-   `zfs send -c` (intrinsic, compressed-blocks) is always used; `-w` (raw) when
+   `zfs send -c -L` (intrinsic compressed-blocks; `-L` keeps >128 KiB records
+   intact so `-c` survives on wide-record datasets) is always used; `-w` (raw) when
    `zfsRawSend` is set (§2.4, §4.3). Any `mbuffer` is a client-local pipe
    element only (§2.4.1); the server side of a *transfer* runs exactly
    `zfs send`/`zfs receive` (the `retention` op is a separate control step, §2.7).

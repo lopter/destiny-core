@@ -980,8 +980,10 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
         target_short: str,
         base_short: str | None,
     ) -> int:
-        # The AR-2§2.4 transfer of one snapshot. `zfs send` always carries -c, plus
-        # -w iff raw and -i @<base> iff incremental.
+        # The AR-2§2.4 transfer of one snapshot. `zfs send` always carries -c -L
+        # (-L keeps recordsize>128K blocks intact so -c is not decompressed away,
+        # openzfs dmu_send.c:1603-1611; a no-op below 128K), plus -w iff raw and
+        # -i @<base> iff incremental.
         if server_sends:  # server runs `zfs send`, the client receives locally
             marker = zfs.ZfsSendRequest(
                 job_name=self.name,
@@ -994,7 +996,7 @@ exec clan-destiny-backups -c {cfg} {verb} --job {job_name}
                 chan, marker, is_backup_receive=action is BackupAction.DUMP
             )
         # client (local) runs `zfs send`, the server receives via the recv op
-        send_argv = ["zfs", "send", "-c"]
+        send_argv = ["zfs", "send", "-c", "-L"]
         if self.raw:
             send_argv.append("-w")
         if base_short is not None:

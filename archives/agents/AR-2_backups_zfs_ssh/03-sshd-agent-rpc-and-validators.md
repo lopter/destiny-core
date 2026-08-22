@@ -64,7 +64,7 @@ which lists/selects/destroys and so runs as subprocesses (§3.8 carve-out).
 | `op` | server runs | used by (§2.5) | data direction |
 | --- | --- | --- | --- |
 | `list` | `zfs list -Hp -d 1 -t filesystem,snapshot -o name,guid,createtxg,creation,net.clan-destiny.backups:received_at,receive_resume_token <ds>` | every cell (inventory + dataset-row resume token) | server → client (stdout text) |
-| `send` | `zfs send -c [-w] [-i @<base>] <ds>@<snap>` *or* `zfs send -t <token>` | dump-pull, restore-push | server → client (stream) |
+| `send` | `zfs send -c -L [-w] [-i @<base>] <ds>@<snap>` *or* `zfs send -t <token>` | dump-pull, restore-push | server → client (stream) |
 | `recv` | `zfs receive -s -u -o readonly=on -o canmount=noauto <ds>` *or* `zfs receive -A <ds>` | dump-push only (append-only) | client → server (stream) |
 | `retention` | `zfs list …` → select server-side → `zfs destroy <ds>@s1,s2,…` | dump-push (post-success prune, §2.7) | none (control) |
 
@@ -308,7 +308,7 @@ backup-receive into a data-exfil send. Then:
   this, a compromised client on a dump-pull/restore-push cell could forge a token
   naming any dataset on the store — the one place the §3.5 guarantee is enforced by
   validation rather than by construction.
-- else: require `target`; emit `["zfs","send","-c", *(["-w"] if req.raw else []),
+- else: require `target`; emit `["zfs","send","-c","-L", *(["-w"] if req.raw else []),
   *(["-i", f"@{base}"] if base else []), f"{pinned_dataset}@{target}"]`.
 - `-c` is present on a non-resume send; `-w` only on `req.raw`. **No** `-R` (no
   recursive / replication stream — v1 is single-dataset, README §0.4 decision 6),
