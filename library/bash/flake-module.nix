@@ -94,6 +94,7 @@
               --dev /dev \
               --dev-bind-try /dev/kvm /dev/kvm \
               --tmpfs "$HOME" \
+              --tmpfs "/run/user/$(id -u)" \
               --bind "$SHARED_CLAUDE_TMP" /tmp \
               --bind "$HOME/archives/claude" "$HOME/archives/claude" \
               --bind "$HOME/archives/projs" "$HOME/archives/projs" \
@@ -105,10 +106,10 @@
               --bind-try "$HOME/.claude.json" "$HOME/.claude.json" \
               --bind-try "$HOME/.codex" "$HOME/.codex" \
               --bind-try "$HOME/.local/share/apm" "$HOME/.local/share/apm" \
-              --ro-bind "$HOME/.ssh" "$HOME/.ssh" \
+              --ro-bind "$HOME/.ssh/config" "$HOME/.ssh/config" \
+              --ro-bind-try "$HOME/.ssh/known_hosts" "$HOME/.ssh/known_hosts" \
               --ro-bind-try "$HOME/.config/apm" "$HOME/.config/apm" \
               --ro-bind-try "$HOME/.config/direnv" "$HOME/.config/direnv" \
-              --ro-bind-try "$HOME/.config/gh" "$HOME/.config/gh" \
               --ro-bind-try "$HOME/.config/git" "$HOME/.config/git" \
               --ro-bind-try "$HOME/.config/nix" "$HOME/.config/nix" \
               --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig" \
