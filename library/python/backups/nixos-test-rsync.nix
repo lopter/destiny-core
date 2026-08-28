@@ -15,13 +15,11 @@
 # cell (validate_server_command, AR-1§3.7), so the data assertions ARE the matrix
 # assertions.
 {
-  self,
   pkgs,
   backups,
 }:
-
-import ./nixos-test-common.nix {
-  inherit self pkgs backups;
+{
+  inherit pkgs backups;
 
   name = "rsync-dump-restore";
 
@@ -56,6 +54,8 @@ import ./nixos-test-common.nix {
 
   testScript = # python
     ''
+      import base64
+
       def seed_source(tag):
           siteA.succeed("rm -rf /data/source && mkdir -p /data/source/subdir")
           siteA.succeed(f"echo {tag}-file1   > /data/source/file1.txt")

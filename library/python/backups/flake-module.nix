@@ -1,5 +1,10 @@
-{ self, ... }:
+{ ... }:
+let
+  mkSshTransportTest = import ./nixos-test-common.nix;
+in
 {
+  flake.lib.backups = { inherit mkSshTransportTest; };
+
   perSystem =
     { pkgs, ... }:
     let
@@ -21,28 +26,21 @@
         # proving the RsyncBackupJob -> SshBackupJob refactor changed nothing, and
         # must stay green WITHOUT any ZFS provisioning on its node. The OpenBao +
         # SSH-CA bring-up is shared in source (nixos-test-common.nix).
-        rsync-dump-restore = pkgs.testers.runNixOSTest (
+        rsync-dump-restore =
           import ./nixos-test-rsync.nix {
-            inherit
-              self
-              pkgs
-              ;
+            inherit pkgs;
             # The AR-2§7.5 regression baseline is a NON-ZFS host (AR-2§5.4): it must use a
             # zfs-free package so the agent's ZFS-aware is_mounted finds no `zfs`
             # binary and degrades to fstab-only (a `zfs` present without a loaded
             # module — as on this node — is a hard error by design, AR-2§3.3).
             backups = backups.override { useZfs = false; };
           }
-        );
-        zfs-dump-restore = pkgs.testers.runNixOSTest (
-          import ./nixos-test-zfs.nix {
-            inherit
-              self
-              pkgs
-              backups
-              ;
-          }
-        );
+          |> mkSshTransportTest
+          |> pkgs.testers.runNixOSTest;
+        zfs-dump-restore =
+          import ./nixos-test-zfs.nix { inherit pkgs backups; }
+          |> mkSshTransportTest
+          |> pkgs.testers.runNixOSTest;
       };
 
       devShells.backups = pkgs.mkShell {
@@ -57,10 +55,7 @@
           ''
             export GIT_ROOT="$(git rev-parse --show-toplevel)"
             export PKG_ROOT="$GIT_ROOT/library/python/backups"
-            # Add current package to PYTHONPATH
             export PYTHONPATH="$PKG_ROOT''${PYTHONPATH:+:$PYTHONPATH:}"
-
-            # Add clan command to PATH
             export PATH="$PKG_ROOT/bin":"$PATH"
           '';
       };

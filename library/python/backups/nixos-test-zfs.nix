@@ -9,13 +9,11 @@
 # emails FAILED and continues), the DATA assertions (content + matching GUID) are
 # the matrix assertions; the `strategy=...` log line pins HOW the data moved.
 {
-  self,
   pkgs,
   backups,
 }:
-
-import ./nixos-test-common.nix {
-  inherit self pkgs backups;
+{
+  inherit pkgs backups;
 
   name = "zfs-dump-restore";
 
@@ -73,6 +71,8 @@ import ./nixos-test-common.nix {
 
   testScript = # python
     ''
+      import base64
+
       def guids(node, ds):
           out = node.succeed(f"zfs list -H -p -o guid -t snapshot {ds} 2>/dev/null || true")
           return set(out.split())

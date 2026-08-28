@@ -38,6 +38,17 @@
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [
+        (
+          { lib, ... }:
+          {
+            options.flake.lib = lib.mkOption {
+              type = lib.types.lazyAttrsOf lib.types.raw;
+              default = { };
+              description = "Flake-level library, merged across modules.";
+            };
+          }
+        )
+
         inputs.treefmt-nix.flakeModule
 
         ./library/bash/flake-module.nix

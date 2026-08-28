@@ -26,7 +26,6 @@
 #                   for the data plane: `siteA`, `siteB`, `JOBS`, `known_hosts`,
 #                   `site_config`, `role_id`, `secret_id`.
 {
-  self,
   pkgs,
   backups,
   name ? "backups-ssh-transport-common",
@@ -35,9 +34,7 @@
   testScript,
 }:
 let
-  inherit (self.inputs) nixpkgs;
-
-  certs = import (nixpkgs + "/nixos/tests/common/acme/server/snakeoil-certs.nix");
+  certs = import (pkgs.path + "/nixos/tests/common/acme/server/snakeoil-certs.nix");
   openBaoDomain = certs.domain;
 
   # Build-time CA keypair, imported into OpenBao at run time and trusted by sshd
@@ -140,7 +137,6 @@ in
 
   testScript = # python
     ''
-      import base64
       import json
       import shlex
 
