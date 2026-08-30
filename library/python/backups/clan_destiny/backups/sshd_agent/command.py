@@ -70,7 +70,14 @@ def sshd_agent(
     ssh_original_command: str,
 ) -> None:
     cfg: config.Config = ctx.obj
-    assert cfg.ssh is not None, "sshd-agent requires ssh config"
+    if cfg.ssh is None:
+        # Reachable during a deploy window where this host's job set changed
+        # and its config no longer carries an ssh block; fail with the
+        # normative error line instead of an AssertionError traceback.
+        _fail(
+            "Authorization failed: this host's config has no ssh section "
+            "so it cannot serve backup requests"
+        )
 
     # 1. Parse the presented certificate (AR-1§3.2). Non-ed25519 -> ed25519 err.
     try:
