@@ -107,16 +107,15 @@
               --tmpfs "$HOME" \
               --tmpfs "/run/user/$(id -u)" \
               --bind "$SHARED_CLAUDE_TMP" /tmp \
-              --bind "$HOME/archives/claude" "$HOME/archives/claude" \
-              --bind "$HOME/archives/projs" "$HOME/archives/projs" \
-              --bind "$HOME/archives/snippets" "$HOME/archives/snippets" \
+              --bind "$HOME/../syncthing/archives/claude" "$HOME/archives/claude" \
+              --bind "$HOME/../syncthing/archives/projs" "$HOME/archives/projs" \
+              --bind "$HOME/../syncthing/archives/snippets" "$HOME/archives/snippets" \
               --bind "$HOME/.cache" "$HOME/.cache" \
               --bind-try "$HOME/src" "$HOME/src" \
               --bind-try "$HOME/projs" "$HOME/projs" \
               --bind-try "$HOME/.claude" "$HOME/.claude" \
               --bind-try "$HOME/.claude.json" "$HOME/.claude.json" \
               --bind-try "$HOME/.codex" "$HOME/.codex" \
-              --bind-try "$HOME/.local/share/apm" "$HOME/.local/share/apm" \
               --ro-bind "$HOME/.ssh/config" "$HOME/.ssh/config" \
               --ro-bind-try "$HOME/.ssh/known_hosts" "$HOME/.ssh/known_hosts" \
               --ro-bind-try "$HOME/.config/apm" "$HOME/.config/apm" \
