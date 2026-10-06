@@ -18,9 +18,23 @@ from . import utils
 # (net.ipv4.icmp_msgs_per_sec, ~1000/s, untouched), so 0 is safe there. v6 on
 # the gateway's kernel has no such global cap, so keep a small nonzero per-dest
 # limit (50ms => ~20 errors/s/target; ~20x the monitoring's need).
+#
+# UniFi OS routes IPv4 egress purely by fwmark, yet leaves rp_filter at its
+# firmware default of 2 (loose) on every interface. fib_validate_source()
+# ignores skb->mark unless src_valid_mark is set, so the reverse lookup for a
+# LAN client's reply runs unmarked and can only succeed via UniFi's
+# `from all lookup <wan>` rule -- which its WAN-failover code deletes and never
+# re-adds, silently discarding every WAN->LAN reply until a reboot. Setting
+# this makes that lookup honour the mark UBIOS_WF_RESTORE_MARK has already
+# restored in mangle PREROUTING, so the return path stops depending on a rule
+# we do not own. src_valid_mark is OR-combined over `all` and the interface
+# (IN_DEV_ORCONF), so `all` also covers interfaces created later, such as ppp1
+# after a redial; rp_filter is max-combined and cannot be relaxed that way.
+# Unsolicited inbound traffic carries no mark and stays rejected.
 DEFAULT_SYSCTLS: dict[str, str] = {
     "net.ipv4.icmp_ratelimit": "0",
     "net.ipv6.icmp.ratelimit": "50",
+    "net.ipv4.conf.all.src_valid_mark": "1",
 }
 
 # Applied on every UDM boot by systemd-sysctl, so it survives reboots;
