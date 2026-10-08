@@ -139,8 +139,10 @@
       # $HOME is a tmpfs. The session D-Bus is deliberately left out: without
       # it Electron falls back to its "basic" safeStorage backend instead of
       # KWallet, and the sandbox does not get to talk to every service on the
-      # bus. Like `claude-sandbox claude`, this relies on the claude-desktop
-      # package being on PATH (e.g. through ~/.nix-profile).
+      # bus. Like `claude-sandbox claude`, this looks claude-desktop up on
+      # PATH: bwrap inherits the environment, so the caller can put it there
+      # with a wrapper instead of installing it in ~/.nix-profile, where it
+      # would also be an unsandboxed entry point.
       packages.claude-desktop-sandbox = pkgs.writeShellApplication {
         name = "claude-desktop-sandbox";
         text = ''
