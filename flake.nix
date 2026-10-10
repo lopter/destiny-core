@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 {
   description = "The code library supporting a Nix'ed homelab";
 
@@ -39,6 +43,7 @@
     let
       flakeModulesLib = {
         treefmt-base = ./library/nix/flakeModules/treefmt-base.nix;
+        reuse-software = ./library/nix/flakeModules/reuse-software.nix;
       };
     in
     flake-parts.lib.mkFlake { inherit inputs; } {

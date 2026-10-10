@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Aborter: a thread-safe, watchdog-driven kill handle for one job's subprocess
 tree (spec AR-2§2.9).
 

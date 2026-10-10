@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """clan-destiny-backups hooks to back up a live QEMU VM disk (spec AR-1§2.5).
 
 A generic, deployment-agnostic tool: the VM is located entirely by CLI flags

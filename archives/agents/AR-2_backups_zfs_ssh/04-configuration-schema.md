@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §4 Configuration schema (`clan_destiny/backups/config.py`)
 
 Baseline: `config.py` at destiny-core `6464929`. Normative excerpt:

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton for clan_destiny/backups/result.py (spec §2.2).
 
 Factors the single-process capture machinery out of the old BackupResult

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package config models fsflip's on-disk JSON configuration: a curated subset
 // of the clan-destiny.fsflip NixOS option, serialized to
 // /etc/clan-destiny-fsflip.json. It owns the config types, their parsers, and

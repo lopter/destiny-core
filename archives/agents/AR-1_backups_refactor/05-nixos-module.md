@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §5 NixOS module — `clan-destiny//library/nix/nixosModules/backups.nix`
 
 Baseline: `backups.nix` at clan-destiny `05d3f72`. Companion value-setter:

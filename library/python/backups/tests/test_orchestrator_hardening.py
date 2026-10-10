@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the AR-2§2.9 hardening helpers (safety #2, #3).
 
 The per-dataset lock stays in the orchestrator (it serialises orchestrator runs

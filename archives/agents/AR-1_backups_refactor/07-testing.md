@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §7 Tests
 
 Two suites exist and are extended: the pytest suite under

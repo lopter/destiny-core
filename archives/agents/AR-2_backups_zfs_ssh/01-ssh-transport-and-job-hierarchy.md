@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §1 SSH transport and the job hierarchy
 
 Normative skeletons: `skeleton/job_ssh.py` (the `SshBackupJob` base and the two

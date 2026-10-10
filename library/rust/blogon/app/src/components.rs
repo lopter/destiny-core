@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+// SPDX-FileCopyrightText: 2019-2024 The Bootstrap Authors
+//
+// The six icons in this file are Bootstrap Icons, inlined as path data. The
+// expression is conjunctive: using this file means honouring both licences.
+//
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+
 use leptos::prelude::*;
 use leptos_router::components::A;
 

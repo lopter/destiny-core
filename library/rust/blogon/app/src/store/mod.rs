@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
 #[cfg(feature = "ssr")]
 pub mod errors;
 mod front_matter;

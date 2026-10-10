@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """SshChannel — one authenticated SSH transport reused for the several
 forced-command ops a backup job issues (spec AR-2§1.4).
 

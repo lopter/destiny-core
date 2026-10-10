@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """CLI tests: the fail-closed pre-dump (no stdout on error), the pre-dump
 overlay rollback on failure, the happy-path stdout contract, and the env-var
 contract (click reads CLAN_DESTINY_BACKUPS_JOB / _RUN_STATUS via `envvar=`).

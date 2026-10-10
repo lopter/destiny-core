@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Client-side ZfsBackupJob tests (spec AR-2§7.2): the op-aware readiness preflight,
 the restore-pull client refusal, and the pre-hook path-override rejection.
 

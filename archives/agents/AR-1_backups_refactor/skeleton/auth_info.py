@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton for clan_destiny/backups/sshd_agent/auth_info.py (spec §3.2).
 
 Extends the baseline parser (auth_info.py:11-78) to return BOTH the certificate's

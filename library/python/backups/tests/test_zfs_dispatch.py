@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the sshd-agent ZFS dispatch (spec AR-2§7.3).
 
 The agent decodes the op, re-runs the AR-1§3.3 critical path (steps 1-5 are shared

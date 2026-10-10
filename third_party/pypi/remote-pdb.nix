@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # NOTE(2023-11-22):
 #
 # This seems unused, also it's already in nixpkgs. Maybe it can be pulled from

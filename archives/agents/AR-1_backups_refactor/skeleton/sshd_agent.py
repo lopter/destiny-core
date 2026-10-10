@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton for clan_destiny/backups/sshd_agent/command.py (spec §3.3).
 
 Replaces the debug stub (command.py:33-37) with the real authn/authz/validate/

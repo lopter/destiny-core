@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Association Pentosaurus
+//
+// SPDX-License-Identifier: LicenseRef-Pentosaurus-Proprietary
+
 // NOTE: Make sure the url in the `<link rel="preload" …>` line in
 // photos/index.html matches this one:
 const s3_bucket_endpoint = "https://pentosaurus-assets.fly.storage.tigris.dev/photos"

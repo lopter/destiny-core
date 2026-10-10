@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The fleet-level dump/restore loop (spec AR-2§2.6, AR-2§2.8, AR-2§2.9).
 
 A single function driven by `BackupAction` and an optional `--job` filter. The

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the QMP client's pure protocol logic.
 
 The socket itself is replaced by an in-memory fake so the command/reply/event

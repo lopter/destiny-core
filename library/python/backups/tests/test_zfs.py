@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Pure unit tests for zfs.py — the security-critical ZFS surface (spec AR-2§7.1,
 AR-2§7.1.1). Table-driven; no I/O except where a fixture stubs `subprocess.run`.
 

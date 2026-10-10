@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # The ZFS data-plane VM test (`checks.zfs-dump-restore`, spec AR-2§7.4). It imports
 # the shared bring-up (nixos-test-common.nix) and supplies only the three seams:
 # the ZFS storage overlay, the zfs jobs, and the matrix/negative/resume script.

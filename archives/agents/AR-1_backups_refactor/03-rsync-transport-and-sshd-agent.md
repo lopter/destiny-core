@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §3 rsync transport and the `sshd-agent` protocol
 
 This is the security core. Normative skeletons: `skeleton/rsync.py`,

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the ZFS-aware mount detection (spec AR-2§3.3, AR-2§7.3).
 
 The decision (deepest declared mountpoint vs the live mount) is a pure function

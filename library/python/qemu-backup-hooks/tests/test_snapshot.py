@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the snapshot/commit pure logic.
 
 A scripted fake QMPClient serves canned `query-block` returns and `execute`

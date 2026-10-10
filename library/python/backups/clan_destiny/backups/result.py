@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Per-process and per-job result aggregates (spec AR-1§2.2).
 
 `ProcessResult` owns the gzip-into-tempfile capture machinery for one

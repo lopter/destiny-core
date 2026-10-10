@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §4 CLI, `ssh_ca.Client`, and the interactive commands
 
 Baselines: `__main__.py`, `ssh_ca.py`, `interactive.py` at destiny-core

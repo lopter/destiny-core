@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # The formatter configuration that every repository in this homelab shares.
 #
 # What belongs here is anything that needs no knowledge of the repository

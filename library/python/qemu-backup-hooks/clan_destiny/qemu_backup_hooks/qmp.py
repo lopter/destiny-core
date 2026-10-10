@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """A small, synchronous QMP (QEMU Machine Protocol) client.
 
 QMP is a line-delimited JSON protocol spoken over the VM's QMP unix socket

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command fsflip-validate-config validates the fsflip config without inspecting
 // or touching the system. Exits 78 (EX_CONFIG) on any problem.
 package main

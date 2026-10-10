@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
 use blogon::store::Store;
 use std::path::PathBuf;
 

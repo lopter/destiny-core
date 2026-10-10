@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # The SHARED OpenBao + SSH-CA bring-up for BOTH backend VM tests (spec AR-2§7.4,
 # AR-2§7.5), factored out of the original self-contained nixos-test.nix so the two
 # data-plane tests (rsync, zfs) reuse one source of truth with no copy-paste.

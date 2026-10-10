@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package fsflip is the application: it detects the run context from the
 // environment, loads + validates the config, observes ZFS, plans, and executes.
 // It owns the process exit codes and the run lock; the pure planner lives in

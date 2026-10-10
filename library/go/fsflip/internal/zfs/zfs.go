@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package zfs defines fsflip's view of ZFS state and the interfaces the run
 // layer uses to read and mutate it. The pure planner (package plan) consumes a
 // State and never calls these interfaces; only the executor does.

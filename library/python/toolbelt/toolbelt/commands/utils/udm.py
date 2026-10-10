@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Generate `ip rule` routing-policy commands from a reconcile policy file.
 
 The UDM's base ruleset is owned by UniFi; these are extra rules the

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the config schema changes (spec §1, §7.5). Pure, no doubles.
 
 Covers: fqdn is required; hooks are push-only (§1.3); ssh is required whenever

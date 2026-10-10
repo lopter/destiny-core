@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §6 Toolbelt `backups` command and OpenBao provisioning
 
 Baselines: `toolbelt/commands/vault.py`, `toolbelt/__init__.py`,

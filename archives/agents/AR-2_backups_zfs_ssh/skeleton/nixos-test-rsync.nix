@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Normative skeleton: nixos-test-rsync.nix — the rsync data-plane VM test
 # (`checks.rsync-dump-restore`, spec §7.4/§7.5). It is the EXISTING rsync test
 # (`@destiny-core//library/python/backups/nixos-test.nix` at 6464929) re-expressed

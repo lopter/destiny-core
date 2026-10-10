@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §2 `ZfsBackupJob`: the replication algorithm
 
 Normative skeletons: `skeleton/job_ssh.py` (`ZfsBackupJob`), `skeleton/zfs.py`

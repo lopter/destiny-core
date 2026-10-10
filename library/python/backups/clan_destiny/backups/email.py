@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Status email for a backup job (spec AR-1§2.7).
 
 Moved from `dump/__init__.py:45-104`. It attaches the gzipped capture files

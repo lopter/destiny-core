@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # The clan-destiny-backups package, extracted from flake-module.nix into a
 # callPackage-able function so `useZfs` is a real overridable formal (AR-2§5.4).
 #

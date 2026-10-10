@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # The rsync data-plane VM test (`checks.rsync-dump-restore`, spec AR-2§7.4/AR-2§7.5): the
 # existing rsync test re-expressed as the shared bring-up + the rsync data plane,
 # so the bring-up is no longer duplicated. Its observable behaviour is unchanged —

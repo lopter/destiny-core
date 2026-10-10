@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """BackupJob: the program spine (spec AR-1§2.3-AR-1§2.6).
 
 A `BackupJob` is a single-use RAII context manager with one generic action

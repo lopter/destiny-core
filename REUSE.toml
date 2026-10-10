@@ -1,0 +1,150 @@
+version = 1
+SPDX-PackageName = "destiny-core"
+SPDX-PackageSupplier = "Louis Opter <louis@opter.org>"
+SPDX-PackageDownloadLocation = "https://github.com/lopter/destiny-core"
+
+# Everything in this file is here for one of three reasons: the file cannot
+# carry a comment, the file is generated and nobody authored it, or the file
+# belongs to someone else. Everything else carries its own header.
+
+# --- Generated or uncopyrightable configuration -----------------------------
+#
+# Lockfiles, dependency manifests, direnv stubs, ignore files and captured API
+# responses used as test fixtures. No original expression, so no authorship is
+# claimed; CC0-1.0 states that plainly and satisfies the linter.
+
+[[annotations]]
+path = [
+  ".envrc",
+  "archives/agents/AR-3_fsflip/skeleton/.envrc",
+  "archives/agents/AR-3_fsflip/skeleton/go.mod",
+  "archives/agents/AR-3_fsflip/skeleton/go.sum",
+  "flake.lock",
+  "library/go/fsflip/.envrc",
+  "library/go/fsflip/go.mod",
+  "library/go/fsflip/go.sum",
+  "library/python/backups/.envrc",
+  "library/python/backups/.gitignore",
+  "library/python/backups/ruff.toml",
+  "library/python/monfree/test_data/mtr_ipv4_aslookup_count_5.json",
+  "library/python/monfree/test_data/mtr_ipv6_aslookup_count_5.json",
+  "library/python/monfree/test_data/ripe_resource_lookup.json",
+  "library/python/ofxstatement/.envrc",
+  "library/python/qemu-backup-hooks/.envrc",
+  "library/python/qemu-backup-hooks/.gitignore",
+  "library/python/qemu-backup-hooks/ruff.toml",
+  "library/python/toolbelt/.envrc",
+  "library/python/toolbelt/tests/data/routing-policy.json",
+  "library/rust/blogon/.envrc",
+  "library/rust/blogon/.gitignore",
+  "library/rust/blogon/Cargo.lock",
+  "library/rust/blogon/Cargo.toml",
+  "library/rust/blogon/app/Cargo.toml",
+  "library/rust/blogon/frontend/Cargo.toml",
+  "library/rust/blogon/server/Cargo.toml",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0"
+
+# --- Own code that cannot carry a header ------------------------------------
+#
+# Console entry points: no filename extension, so `reuse annotate` refuses them.
+
+[[annotations]]
+path = [
+  "library/python/backups/bin/clan-destiny-backups",
+  "library/python/qemu-backup-hooks/bin/clan-destiny-qemu-backup-hooks",
+  "library/python/toolbelt/bin/clan-destiny",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2024-2026 Louis Opter <louis@opter.org>"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+# --- Third-party fonts ------------------------------------------------------
+#
+# The copyright lines below are the ones the fonts carry in their own `name`
+# table, and the licence is the one they name there. Roboto in particular is
+# OFL-1.1 and not Apache-2.0: googlefonts/roboto-classic relicensed it, and
+# these files are from after that.
+
+[[annotations]]
+path = "library/rust/blogon/public/blog-fonts/Inconsolata-VariableFont_wdth,wght.ttf"
+precedence = "closest"
+SPDX-FileCopyrightText = "2006 The Inconsolata Project Authors (https://github.com/cyrealtype/Inconsolata)"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = [
+  "library/rust/blogon/public/blog-fonts/Merriweather-Bold.ttf",
+  "library/rust/blogon/public/blog-fonts/Merriweather-BoldItalic.ttf",
+  "library/rust/blogon/public/blog-fonts/Merriweather-Italic.ttf",
+  "library/rust/blogon/public/blog-fonts/Merriweather-Regular.ttf",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2016 The Merriweather Project Authors (https://github.com/EbenSorkin/Merriweather), with Reserved Font Name \"Merriweather\""
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = [
+  "library/rust/blogon/public/blog-fonts/Raleway-Italic-VariableFont_wght.ttf",
+  "library/rust/blogon/public/blog-fonts/Raleway-VariableFont_wght.ttf",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2010 The Raleway Project Authors (impallari@gmail.com), with Reserved Font Name \"Raleway\""
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = [
+  "library/www/pentosaurus/fonts/Roboto-Italic.ttf",
+  "library/www/pentosaurus/fonts/Roboto-Regular.ttf",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "library/python/monfree/monfree/mtrpacket.py"
+precedence = "closest"
+SPDX-FileCopyrightText = "2019 Matt Kimball"
+SPDX-License-Identifier = "MIT"
+
+# --- Patches --------------------------------------------------------------
+#
+# A patch is a derivative of what it patches and is governed by that project's
+# terms whoever wrote it, so each one carries its upstream's identifier rather
+# than this repository's default. They are declared here rather than annotated
+# because a comment prepended to a diff stops `git apply` accepting it.
+#
+# The exception is the first: it is a patch against this repository's own code.
+
+[[annotations]]
+path = "archives/agents/AR-1_backups_refactor/pre_implementation_clan_destiny_backups_wip.patch"
+precedence = "closest"
+SPDX-FileCopyrightText = "2024-2026 Louis Opter <louis@opter.org>"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = [
+  "third_party/twisted_web_client.patch",
+  "third_party/wezterm_custom_braille_glyphs.patch",
+  "third_party/wezterm_stretch_fancy_tab_bar.patch",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2024-2026 Louis Opter <louis@opter.org>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+  "third_party/libmonome_wscript_check_cc_execute_false.patch",
+  "third_party/serialosc_wscript_check_cc_execute_false.patch",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2024-2026 Louis Opter <louis@opter.org>"
+SPDX-License-Identifier = "ISC"
+
+[[annotations]]
+path = "third_party/pypi/ofxstatement-importlib-metadata.patch"
+precedence = "closest"
+SPDX-FileCopyrightText = "2024-2026 Louis Opter <louis@opter.org>"
+SPDX-License-Identifier = "GPL-3.0-only"

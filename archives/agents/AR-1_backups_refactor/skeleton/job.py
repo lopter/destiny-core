@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton for clan_destiny/backups/job.py (spec §2.3-§2.6).
 
 BackupJob becomes the spine: a single-use RAII context manager with one generic

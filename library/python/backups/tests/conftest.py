@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Test fixtures (spec AR-1§7.2).
 
 Keeps the real `bao server -dev` + real `sshd -D` integration harness from

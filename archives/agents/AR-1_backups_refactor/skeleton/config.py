@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton for clan_destiny/backups/config.py (spec §1).
 
 Only the deltas from the baseline (destiny-core 63f414d) are shown in full;

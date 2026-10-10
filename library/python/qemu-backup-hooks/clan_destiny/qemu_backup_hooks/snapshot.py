@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Live external-snapshot + active block-commit of a QEMU raw disk image.
 
 The etke-cc VM runs a single raw image (`/stash/volumes/qemu-etke-cc/disk.raw`,

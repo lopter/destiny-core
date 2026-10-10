@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Basically a copy of the relevant parts from docker.nix in Nix's repository:
 lib: pkgs: groups: users:
 let

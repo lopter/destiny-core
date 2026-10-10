@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The shared request-marker head, used by both transport backends (spec AR-2§3.2).
 
 `SSH_ORIGINAL_COMMAND` carries a base64url-wrapped request marker for both

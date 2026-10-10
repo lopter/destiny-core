@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Command fsflip reconciles the live system against the fsflip config. It reads
 // its run context from the environment (NIXOS_ACTION; IN_NIXOS_SYSTEMD_STAGE1 /
 // /run/systemd/system for early-boot detection), so it needs no per-caller mode

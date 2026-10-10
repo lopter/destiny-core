@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton for clan_destiny/backups/rsync.py (spec §3.5-§3.7).
 
 Client builder gains the base64 request marker; a default-deny validator for the

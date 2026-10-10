@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the interactive script renderer (spec AR-1§4.4).
 
 The rendered rsync dump.sh/restore.sh are run through a shell, so the rsync

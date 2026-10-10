@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Normative skeleton: the sshd-agent dispatch (spec §3.10).
 
 Steps 1-5 (parse cert, pin CA, identify caller, decode head, ownership) are the

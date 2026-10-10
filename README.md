@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # About this monorepo
 
 Hi, Louis here, and as of December 2024, this repository holds code that I write and want to share.

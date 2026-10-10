@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # Spec addendum — `remote_endpoint` (decouple the SSH target from the identity)
 
 A user-approved enhancement to the 2026-06-13 backups refactor, added while

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The ZFS transport — the request wire model, the server-side argv builder,
 the client inventory model, and GFS retention selection (spec AR-2§2, AR-2§3).
 

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Normative skeleton: nixos-test-common.nix — the SHARED OpenBao + SSH-CA bring-up
 # for BOTH backend VM tests (spec §7.4, §7.5).
 #

@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §3 The `sshd-agent` RPC surface and the ZFS op `serve` methods
 
 This is the security core of this document. It extends `AR-1§3` (the rsync

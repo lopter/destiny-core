@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the AR-2§2.9 watchdog timeout (Aborter + _wall_clock_timeout).
 
 No bao/sshd: the Aborter is exercised with real `sleep`/`sh`/`true` processes

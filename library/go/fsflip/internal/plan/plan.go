@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package plan is fsflip's pure core: given the observed ZFS state, the config
 // and run options, Plan returns the ordered ops to converge the system. It does
 // no I/O, so it is exhaustively table-testable; the run layer reads state,

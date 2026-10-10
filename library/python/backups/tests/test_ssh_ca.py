@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Integration tests for ssh_ca.Client against a real OpenBao (spec AR-1§7.3).
 
 Proves the trust inversion: the client no longer chooses `force-command` (it

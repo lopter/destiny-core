@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Rippling FSA claim form operations.
 
 Fill and collate FSA & Commuter Claim Form PDFs in two passes:

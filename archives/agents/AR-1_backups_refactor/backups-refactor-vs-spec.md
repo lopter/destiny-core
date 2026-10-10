@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # clan-destiny-backups refactor — implementation vs spec
 
 Review of the 2026-06-13 backups refactor against the authoritative spec

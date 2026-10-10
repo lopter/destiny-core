@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Pure unit tests for rsync.py (spec AR-1§7.5). No fixtures, no doubles, no I/O.
 
 They pin the AR-1§3.5 matrix, the request marker round-trip, and the default-deny

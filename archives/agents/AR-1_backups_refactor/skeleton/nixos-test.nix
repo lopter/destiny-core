@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Normative skeleton for the NixOS VM test (spec §7.6), factored out of the
 # inline `checks.rsync-dump-restore` (flake-module.nix:45-391) into its own file
 # so it stays readable as it grows. flake-module.nix wires it as:

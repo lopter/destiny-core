@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # §6 Toolbelt and OpenBao — no change required
 
 This section exists to record, authoritatively, that the ZFS backend needs **no**

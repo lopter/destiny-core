@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The `interactive` and `interactive-issue-cert` commands (spec AR-1§4.4-AR-1§4.5).
 
 `interactive JOB_NAME` renders standalone `dump.sh`/`restore.sh` into a temp

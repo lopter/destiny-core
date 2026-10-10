@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the BackupJob hook lifecycle (spec AR-1§2.5). No bao/sshd.
 
 Drives a minimal BackupJob subclass whose transfer is a stub, so the

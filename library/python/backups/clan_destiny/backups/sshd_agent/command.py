@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The `sshd-agent` command: the server-side authn/authz/validate/exec
 pipeline run by sshd as the forced command (spec AR-1§3.3).
 

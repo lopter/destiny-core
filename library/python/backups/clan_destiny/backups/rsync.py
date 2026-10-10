@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """rsync transport: the client argv builder and the server-side validator.
 
 The client builder carries a base64 request marker via `--rsync-path`

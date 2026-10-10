@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # `clan-destiny-backups` SSH-transport refactor + ZFS backend — implementation specification (v3)
 
 This directory is the authoritative implementation plan for generalising the

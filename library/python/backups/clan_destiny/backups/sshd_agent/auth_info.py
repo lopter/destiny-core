@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Parse the presented SSH certificate from `SSH_USER_AUTH` (spec AR-1§3.2).
 
 Returns BOTH the certificate's embedded host key (field 3, the caller

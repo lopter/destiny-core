@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Unit tests for the orchestrator job selection and the status email
 (spec AR-1§2.6, AR-1§2.7). No bao/sshd. The suite-wide `_block_real_smtp` autouse
 guard (conftest.py) makes smtplib.SMTP unusable, so no test ever contacts a

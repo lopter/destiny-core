@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2024-2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Pure unit tests for rsync.py (spec §7.5). No fixtures, no doubles, no I/O.
 
 These are fully runnable as-is once rsync.py exists; they pin the §3.5 matrix,

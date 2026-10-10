@@ -1,7 +1,8 @@
-Copyright (c) 2026 Association Pentosaurus. All rights reserved.
+Terms for files carrying the identifier LicenseRef-Pentosaurus-Proprietary.
 
-Association de loi 1901.
+The copyright holder is Association Pentosaurus, an association de loi 1901,
+and is named per file by SPDX-FileCopyrightText.
 
-No license is granted for the use, distribution, modification, or copying of
-any files in this directory, at the exclusion of the fonts directory, without
-prior written permission from the copyright holder.
+All rights are reserved. No licence is granted to use, distribute, modify or
+copy any file carrying this identifier, without prior written permission from
+the copyright holder.
