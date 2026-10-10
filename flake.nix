@@ -36,8 +36,13 @@
 
   outputs =
     inputs@{ flake-parts, ... }:
+    let
+      flakeModulesLib = {
+        treefmt-base = ./library/nix/flakeModules/treefmt-base.nix;
+      };
+    in
     flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [
+      imports = (builtins.attrValues flakeModulesLib) ++ [
         (
           { lib, ... }:
           {
@@ -48,8 +53,6 @@
             };
           }
         )
-
-        inputs.treefmt-nix.flakeModule
 
         ./library/bash/flake-module.nix
 
@@ -67,6 +70,8 @@
 
         ./library/go/fsflip/flake-module.nix
       ];
+      flake.flakeModules = flakeModulesLib;
+
       systems = [
         "x86_64-linux"
         "aarch64-linux"
@@ -165,23 +170,9 @@
           };
 
           treefmt = {
-            projectRootFile = ".git/config";
-
-            programs.shellcheck.enable = true;
-
             programs.gofmt.enable = true;
 
             programs.mypy.enable = true;
-            programs.nixfmt.enable = true;
-            programs.deadnix.enable = true;
-            settings.global.excludes = [
-              "*.png"
-              "*.jpeg"
-              "*.gitignore"
-              ".vscode/*"
-              "*.toml"
-              "*.age"
-            ];
             programs.mypy.directories =
               let
                 mkConfig = package: {
