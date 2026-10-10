@@ -14,4 +14,6 @@ If you have any interest in using some of the code found in this repository, you
 
 # Licensing information
 
-Unless otherwise specified (e.g. via SPDX license identifiers, or `LICENSE` files in sub-directories) the contents of this repository is licensed under the terms found in the (MIT) `LICENSE` file.
+Commits up to and including `81f806b` (2026-02-11) were released under the MIT licence and remain available under it. Commits after `81f806b` are licensed under the terms in `LICENSE` and the per-file `SPDX-License-Identifier` tags.
+
+`LICENSING.md` has the details, including how to ask about a licence under other terms.
