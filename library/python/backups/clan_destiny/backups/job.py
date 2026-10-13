@@ -87,7 +87,25 @@ class BackupJob:
         cfg: config.Config,
         aborter: Aborter | None = None,
     ) -> "BackupJob":
-        job = cfg.jobs_by_name[name]
+        """Build the job `name` from `cfg`, which must be a job of this host."""
+        try:
+            job = cfg.jobs_by_name[name]
+        except KeyError:
+            known = ", ".join(sorted(cfg.jobs_by_name)) or "(none)"
+            msg = f"unknown job {name}; this config lists: {known}"
+            raise ValueError(msg) from None
+        # The config lists every job of the fleet, so a name alone does not
+        # make a job runnable here. Reject before the type dispatch below,
+        # whose asserts rely on the Config-level guarantees that hold for a
+        # LOCAL job only: a local restic-b2 job has a password path and a
+        # restic block, and a local rsync/zfs job has an ssh block
+        # (Config.validate_config_requirements).
+        if job.local_host != cfg.fqdn:
+            raise ValueError(
+                f"job {name} runs on {job.local_host}, not on this host "
+                f"({cfg.fqdn}); its backup directory and its hook programs "
+                f"only exist there, so run the command on {job.local_host}"
+            )
         if job.type == config.BackupType.RSYNC:
             assert job.remote_host is not None
             assert job.remote_path is not None

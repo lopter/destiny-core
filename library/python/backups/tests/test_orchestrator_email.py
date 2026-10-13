@@ -83,10 +83,29 @@ def test_select_unknown_job_is_error() -> None:
         orchestrator._select_jobs(cfg, ["nope"])
 
 
-def test_select_filter_excludes_non_local() -> None:
-    # A known but non-local job filtered for explicitly is simply not run.
+def test_select_filter_rejects_non_local() -> None:
+    # The config lists every job of the fleet, so a foreign name is found. To
+    # drop it would exit 0 after doing nothing, so it must raise and name the
+    # owner.
     cfg = _cfg(theirs=_rsync("other", "peer"))
-    assert orchestrator._select_jobs(cfg, ["theirs"]) == []
+    with pytest.raises(ValueError, match=r"theirs \(runs on other\)"):
+        orchestrator._select_jobs(cfg, ["theirs"])
+
+
+def test_select_filter_reports_every_foreign_job() -> None:
+    # A repeated --job must report all of its bad names at once, not only the
+    # first one.
+    cfg = _cfg(
+        mine=_rsync(FQDN, "peer"),
+        theirs=_rsync("other", "peer"),
+        hers=_rsync("third", "peer"),
+    )
+    with pytest.raises(ValueError) as excinfo:
+        orchestrator._select_jobs(cfg, ["theirs", "mine", "hers"])
+    message = str(excinfo.value)
+    assert "theirs (runs on other)" in message
+    assert "hers (runs on third)" in message
+    assert FQDN in message
 
 
 def test_email_tolerates_missing_capture_files(tmp_path: Path) -> None:

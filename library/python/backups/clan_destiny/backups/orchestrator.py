@@ -102,19 +102,26 @@ def _select_jobs(
     cfg: config.Config,
     only: Sequence[str],
 ) -> list[str]:
-    local = [
-        name
-        for name, job in cfg.jobs_by_name.items()
-        if job.local_host == cfg.fqdn
-    ]
     if not only:
-        return local
+        return [
+            name
+            for name, job in cfg.jobs_by_name.items()
+            if job.local_host == cfg.fqdn
+        ]
     requested = list(only)
     unknown = [name for name in requested if name not in cfg.jobs_by_name]
     if unknown:
         raise ValueError(f"unknown job(s): {', '.join(unknown)}")
-    local_set = set(local)
-    return [name for name in requested if name in local_set]
+    foreign = [
+        f"{name} (runs on {cfg.jobs_by_name[name].local_host})"
+        for name in requested
+        if cfg.jobs_by_name[name].local_host != cfg.fqdn
+    ]
+    if foreign:
+        raise ValueError(
+            f"job(s) not owned by this host ({cfg.fqdn}): {', '.join(foreign)}"
+        )
+    return requested
 
 
 @contextlib.contextmanager

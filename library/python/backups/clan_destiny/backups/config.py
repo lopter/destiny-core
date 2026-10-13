@@ -8,7 +8,9 @@ import re
 import urllib.parse
 import warnings
 
+from collections.abc import Mapping
 from pathlib import Path
+from pydantic_core import PydanticCustomError
 from typing import Annotated, Any, override, Self
 
 
@@ -242,6 +244,15 @@ class BackupJob(BaseModel):
     pre_restore_command: AbsolutePath | None = None
     post_restore_command: AbsolutePath | None = None
 
+    @property
+    def hooks(self) -> Mapping[str, AbsolutePath | None]:
+        return {
+            "pre_dump_command": self.pre_dump_command,
+            "post_dump_command": self.post_dump_command,
+            "pre_restore_command": self.pre_restore_command,
+            "post_restore_command": self.post_restore_command,
+        }
+
     @pydantic.model_validator(mode="after")
     def validate_job_requirements(self) -> Self:
         if not self.local_host:
@@ -296,14 +307,7 @@ class BackupJob(BaseModel):
 
         # Hooks are push-only (spec AR-1§1.3): a hook runs on local_host, which
         # only holds the data on a push job.
-        if self.direction != BackupDirection.PUSH and any(
-            (
-                self.pre_dump_command,
-                self.post_dump_command,
-                self.pre_restore_command,
-                self.post_restore_command,
-            )
-        ):
+        if self.direction != BackupDirection.PUSH and any(self.hooks.values()):
             raise ValueError("hooks are only supported on push jobs")
 
         return self
@@ -328,9 +332,27 @@ class Config(BaseModel):
         ssh_participates = 0
         # (remote_host, remote_path) must be unique across zfs jobs: two zfs
         # jobs sharing a backup dataset would interleave streams and corrupt it
-        # (AR-2§2.3, AR-2§4.4). jobsByName is fleet-wide, so this validator sees them all.
+        # (AR-2§2.3, AR-2§4.4). The rendered jobsByName lists every job of the
+        # fleet, so this check sees them all and a colliding pair now fails on
+        # every host rather than only on the shared receiver.
         seen_zfs_targets: set[tuple[str, str]] = set()
         for name, job in self.jobs_by_name.items():
+            # Hooks are store paths and only the owning host defines them, so
+            # only the owning host can check them. A `path_not_file`-shaped
+            # error type keeps `--ignore-missing-paths` able to skip it at
+            # build time, when the store path is not yet realized.
+            if job.local_host == self.fqdn:
+                for field, hook in job.hooks.items():
+                    # A hook field is `AbsolutePath`, which is an
+                    # `Annotated[str, ...]`, not a `Path`.
+                    if hook is not None and not Path(hook).is_file():
+                        raise PydanticCustomError(
+                            "hook_not_file",
+                            "job {job_name}: hook {field} is not a file: "
+                            "{hook}; the package that provides it is not "
+                            "installed on this host",
+                            {"job_name": name, "field": field, "hook": hook},
+                        )
             if job.type == BackupType.RESTIC_B2:
                 if job.local_host == self.fqdn:
                     restic_local += 1

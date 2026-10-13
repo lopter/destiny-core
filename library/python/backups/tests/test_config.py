@@ -28,11 +28,12 @@ import json
 import pydantic
 import pytest
 
+from click.testing import CliRunner
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from clan_destiny.backups import config
+from clan_destiny.backups import __main__, config
 
 FQDN = "host.kalessin.fr"
 
@@ -297,6 +298,61 @@ _CASES: dict[str, Case] = {
         ),
         expected=contextlib.nullcontext(),
     ),
+    # ----- Config: the owning host checks its own hook programs ------------ #
+    "local-job-hook-must-exist": Case(
+        # A hook is a store path the owning host's clan service role put on
+        # its own row. If it names nothing, the orchestrator fails with ENOENT
+        # at run time -- possibly after a pre-dump hook already changed state.
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "j": _rsync_job(
+                    local_host=FQDN,
+                    remote_host="peer.kalessin.fr",
+                    pre_dump_command="/nix/store/absent/bin/pre",
+                )
+            },
+        ),
+        expected=pytest.raises(
+            pydantic.ValidationError,
+            match="hook pre_dump_command is not a file",
+        ),
+    ),
+    "local-job-hook-that-exists-is-accepted": Case(
+        # A local rsync job makes this host the client, so `ssh` is required
+        # too; the point of the case is that the hook check passes.
+        build=lambda tmp: config.Config(
+            fqdn=FQDN,
+            ssh=_ssh(tmp),
+            jobs_by_name={
+                "j": _rsync_job(
+                    local_host=FQDN,
+                    remote_host="peer.kalessin.fr",
+                    pre_dump_command=str(_write_hook(tmp)),
+                )
+            },
+        ),
+        expected=contextlib.nullcontext(),
+    ),
+    "non-local-job-hook-is-not-checked": Case(
+        # Only the owning host can check a hook, so the same absent path on
+        # another host's row must load. Every host carries every row, and a
+        # hook there would be that host's own store path anyway.
+        build=lambda _tmp: config.Config(
+            fqdn=FQDN,
+            ssh=None,
+            jobs_by_name={
+                "j": _rsync_job(
+                    local_host="other.kalessin.fr",
+                    remote_host="peer.kalessin.fr",
+                    pre_dump_command="/nix/store/absent/bin/pre",
+                )
+            },
+        ),
+        expected=contextlib.nullcontext(),
+    ),
+    # ----- Config: validate_config_requirements, continued ----------------- #
     "zfs-targets-must-be-unique": Case(
         # Two zfs jobs sharing (remote_host, remote_path) would interleave
         # streams onto one backup dataset; rejected fleet-wide (AR-2§2.3/AR-2§4.4).
@@ -430,6 +486,54 @@ def test_remote_endpoint_camel_case_roundtrip() -> None:
     )
 
 
+# ========================================================================== #
+# `validate-config --ignore-missing-paths`: the Nix `checkPhase` validates the
+# rendered JSON inside the build sandbox, where a hook's store path is not yet
+# realized. The flag is documented as ignoring "validation errors for files
+# that don't exist", and `hook_not_file` is one, so it must be skipped there
+# and reported without the flag.
+# ========================================================================== #
+
+
+def test_ignore_missing_paths_skips_an_absent_hook(tmp_path: Path) -> None:
+    config_path = tmp_path / "clan-destiny-backups.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "fqdn": FQDN,
+                "jobs_by_name": {
+                    "j": {
+                        "type": "rsync",
+                        "direction": "push",
+                        "local_host": FQDN,
+                        "local_path": "/srv/data",
+                        "remote_host": "peer.kalessin.fr",
+                        "remote_path": "/backups/data",
+                        "pre_dump_command": "/nix/store/absent/bin/pre",
+                    }
+                },
+            }
+        )
+    )
+    runner = CliRunner()
+
+    skipped = runner.invoke(
+        __main__.main,
+        ["-c", str(config_path), "validate-config",
+         "--ignore-missing-paths"],
+    )
+    reported = runner.invoke(
+        __main__.main, ["-c", str(config_path), "validate-config"]
+    )
+
+    # Without the flag the only error left is the absent hook; `ssh config is
+    # missing` is a plain value_error the flag never hides, so asserting a
+    # clean exit WITH the flag also proves the hook error is what it skipped.
+    assert skipped.exit_code == 0, skipped.output
+    assert reported.exit_code != 0
+    assert "hook pre_dump_command is not a file" in reported.output
+
+
 # --------------------------------------------------------------------------- #
 # Construction helpers — each returns one concrete model, so a case only has to
 # spell out the field that trips (or satisfies) the validator under test. Kept
@@ -496,6 +600,18 @@ def _b2_job(
     )
 
 
+def _ssh(tmp_path: Path) -> config.SSH:
+    pub = tmp_path / "host.pub"
+    pub.write_text("ssh-ed25519 AAAA host")
+    priv = tmp_path / "host"
+    priv.write_text("priv")
+    return config.SSH(
+        ca=_openbao(tmp_path),
+        public_key_path=pub,
+        private_key_path=priv,
+    )
+
+
 def _openbao(
     tmp_path: Path, *, addr: str = "https://vault.test:8200"
 ) -> config.OpenBao:
@@ -517,3 +633,11 @@ def _write_pw(tmp_path: Path) -> Path:
     pw = tmp_path / "pw"
     pw.write_text("secret")  # password_path is a FilePath; it must exist.
     return pw
+
+
+def _write_hook(tmp_path: Path) -> Path:
+    # A hook field is an AbsolutePath, not a FilePath, so pydantic itself
+    # never checks it; validate_config_requirements does, for a local job.
+    hook = tmp_path / "pre"
+    hook.write_text("#!/bin/sh\n")
+    return hook

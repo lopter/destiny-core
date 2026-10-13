@@ -2,24 +2,37 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Unit tests for the interactive script renderer (spec AR-1§4.4).
+"""Unit tests for the interactive commands (spec AR-1§4.4, AR-1§4.5).
 
-The rendered rsync dump.sh/restore.sh are run through a shell, so the rsync
-command must survive re-tokenisation: the whole `ssh -F none -o ... -i KEY -i
-CERT` transport has to reach rsync as ONE `--rsh=` argument (else the shell
-splits it and the ssh options are handed to rsync instead of ssh), while the
-cert path — minted just-in-time into "$d" — must stay an expandable `$CERT`
-reference (not a literal `'$CERT'` shlex.quote would otherwise produce).
+Two concerns, in this order:
+
+1. The rendered rsync dump.sh/restore.sh are run through a shell, so the rsync
+   command must survive re-tokenisation: the whole `ssh -F none -o ... -i KEY
+   -i CERT` transport has to reach rsync as ONE `--rsh=` argument (else the
+   shell splits it and the ssh options are handed to rsync instead of ssh),
+   while the cert path — minted just-in-time into "$d" — must stay an
+   expandable `$CERT` reference (not a literal `'$CERT'` shlex.quote would
+   otherwise produce).
+2. Locality: both commands must refuse a job this host does not own.
 """
 
+import contextlib
+import os
 import shlex
+import shutil
 
-from pathlib import Path
+import pytest
 
+from click.testing import CliRunner, Result
 from dobles import expect, InstanceDouble  # type: ignore[import-untyped]
+from pathlib import Path
+from typing import NamedTuple
 
-from clan_destiny.backups import config, ssh_ca
+from clan_destiny.backups import __main__, config, ssh_ca
 from clan_destiny.backups.job import RsyncBackupJob
+
+FQDN = "client.kalessin.fr"
+OTHER = "other.kalessin.fr"
 
 
 def test_rendered_dump_uses_expandable_cert(tmp_path: Path) -> None:
@@ -117,8 +130,142 @@ def _rsync_job() -> config.BackupJob:
     return config.BackupJob(
         type=config.BackupType.RSYNC,
         direction=config.BackupDirection.PUSH,
-        local_host="client",
+        local_host=FQDN,
         local_path="/srv/data/",
         remote_host="peer",
         remote_path="/backups/data/",
+    )
+
+
+# ========================================================================== #
+# Locality: the config lists every job of the FLEET, so `interactive` and
+# `interactive-issue-cert` must refuse a job this host does not own. Neither
+# command checks that itself; both build the job through
+# `BackupJob.from_name_and_config`, which holds the rule (spec AR-1§4.4), and
+# report what it says. `interactive` would otherwise render runnable scripts
+# for another host's job — reading a local_path that does not exist here, with
+# no hooks, and `restore.sh` runs `rsync --delete`.
+# ========================================================================== #
+
+
+class RejectCase(NamedTuple):
+    # The subcommand and its job argument, as typed on the command line.
+    argv: tuple[str, ...]
+    # Every fragment must appear in the output, so a case pins the whole
+    # reason rather than just its first clause.
+    fragments: tuple[str, ...]
+
+
+_OWNER_FRAGMENTS = (
+    "job theirs runs on " + OTHER,
+    "not on this host (" + FQDN + ")",
+    "run the command on " + OTHER,
+)
+_UNKNOWN_FRAGMENTS = ("unknown job nope", "this config lists: mine, theirs")
+
+_REJECTED: dict[str, RejectCase] = {
+    "interactive-refuses-a-foreign-job": RejectCase(
+        argv=("interactive", "theirs"), fragments=_OWNER_FRAGMENTS
+    ),
+    "interactive-lists-the-known-jobs": RejectCase(
+        argv=("interactive", "nope"), fragments=_UNKNOWN_FRAGMENTS
+    ),
+    "issue-cert-refuses-a-foreign-job": RejectCase(
+        argv=("interactive-issue-cert", "theirs"),
+        fragments=_OWNER_FRAGMENTS,
+    ),
+    "issue-cert-lists-the-known-jobs": RejectCase(
+        argv=("interactive-issue-cert", "nope"),
+        fragments=_UNKNOWN_FRAGMENTS,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "case", tuple(_REJECTED.values()), ids=tuple(_REJECTED)
+)
+def test_command_refuses(case: RejectCase, tmp_path: Path) -> None:
+    result = _run(tmp_path, case.argv)
+    assert result.exit_code != 0
+    for fragment in case.fragments:
+        assert fragment in result.output
+
+
+def test_interactive_renders_scripts_for_a_local_job(tmp_path: Path) -> None:
+    # The positive counterpart: a job this host owns still gets its scripts.
+    # `interactive` ends in os.execvp, which would replace the test process,
+    # and it chdirs into the temp dir it just made; double both. `expect`,
+    # because reaching the subshell IS the behaviour under test.
+    client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
+    # `from_name_and_config` builds the rsync job, whose cert client this
+    # replaces; rendering never uses it, but it must still be constructed.
+    expect(ssh_ca).Client.and_return(client).once()
+    expect(os).chdir.once()
+    expect(os).execvp.once()
+
+    result = _run(tmp_path, ("interactive", "mine"))
+
+    assert result.exit_code == 0, result.output
+    rendered = _rendered_dir(result.output)
+    try:
+        assert (rendered / "dump.sh").is_file()
+        assert (rendered / "restore.sh").is_file()
+    finally:
+        shutil.rmtree(rendered, ignore_errors=True)
+
+
+def test_issue_cert_mints_for_a_local_job(tmp_path: Path) -> None:
+    cert = tmp_path / "signed-cert.pub"
+    cert.write_text("ssh-ed25519-cert-v01@openssh.com AAAA")
+    client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
+    # Twice: once inside the rsync job `from_name_and_config` builds, and once
+    # by the command itself to mint the cert.
+    expect(ssh_ca).Client.and_return(client).twice()
+    # issue_cert is a context manager yielding the signed cert's path.
+    expect(client).issue_cert.and_return(contextlib.nullcontext(cert)).once()
+    out_dir = tmp_path / "run"
+
+    result = _run(
+        tmp_path,
+        ("interactive-issue-cert", "mine", "--out-dir", str(out_dir)),
+    )
+
+    assert result.exit_code == 0, result.output
+    dest = out_dir / "clan-destiny-backups-mine-cert.pub"
+    # stdout is exactly the path, which the rendered scripts read as $CERT.
+    assert result.output.strip() == str(dest)
+    assert dest.is_file()
+
+
+def _rendered_dir(output: str) -> Path:
+    prefix = "Debug scripts for mine written to "
+    line = next(each for each in output.splitlines() if each.startswith(prefix))
+    return Path(line.removeprefix(prefix).rstrip("."))
+
+
+def _run(tmp_path: Path, argv: tuple[str, ...]) -> Result:
+    # Drive the real CLI group so `config.load` and the root
+    # `--config-path` param (which `interactive` reads back) are exercised
+    # too. mix_stderr is gone in click 8.2: `output` already holds both.
+    config_path = tmp_path / "clan-destiny-backups.json"
+    config_path.write_text(_fleet_config(tmp_path).model_dump_json())
+    return CliRunner().invoke(__main__.main, ["-c", str(config_path), *argv])
+
+
+def _fleet_config(tmp_path: Path) -> config.Config:
+    # One job this host owns and one it does not, as every host now carries.
+    return config.Config(
+        fqdn=FQDN,
+        ssh=_ssh(tmp_path),
+        jobs_by_name={
+            "mine": _rsync_job(),
+            "theirs": config.BackupJob(
+                type=config.BackupType.RSYNC,
+                direction=config.BackupDirection.PUSH,
+                local_host=OTHER,
+                local_path="/srv/elsewhere/",
+                remote_host="peer",
+                remote_path="/backups/elsewhere/",
+            ),
+        },
     )

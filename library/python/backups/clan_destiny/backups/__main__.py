@@ -88,7 +88,14 @@ def validate_config(ctx: click.Context, ignore_missing_paths: bool) -> None:
         if ignore_missing_paths:
 
             def missing_path(etype: str) -> bool:
-                return etype == "path_not_file" or etype == "path_not_directory"
+                # `hook_not_file` is ours (config.py): a hook store path the
+                # build has not realized yet is a file that does not exist,
+                # which is exactly what this flag is documented to ignore.
+                return etype in (
+                    "path_not_file",
+                    "path_not_directory",
+                    "hook_not_file",
+                )
 
             errors = [err for err in errors if not missing_path(err["type"])]
         if not errors:

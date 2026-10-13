@@ -56,7 +56,20 @@ def _world(tmp_path: Path) -> tuple[config.Config, dict[str, str]]:
                 local_path="/s",
                 remote_host="server.test",
                 remote_path="/d",
-            )
+            ),
+            # A row of the fleet-wide table that neither end of this
+            # connection serves: the caller owns it, but this host is not its
+            # remote. Every host carries every row, so a real config has
+            # these; the `third-party-job` case below is why that grants no
+            # new power (AR-1§3.3).
+            "job_elsewhere": config.BackupJob(
+                type=config.BackupType.RSYNC,
+                direction=config.BackupDirection.PUSH,
+                local_host="client.test",
+                local_path="/s",
+                remote_host="third.test",
+                remote_path="/d",
+            ),
         },
         ssh=config.SSH(
             ca=config.OpenBao(
@@ -104,6 +117,7 @@ def world(tmp_path: Path) -> tuple[config.Config, dict[str, str]]:
         "unmounted-remote-path",
         "missing-remote-path",
         "bad-rsync-argv",
+        "third-party-job",
     ),
 )
 def reject_case(request: pytest.FixtureRequest) -> str:
@@ -151,6 +165,17 @@ def arrange_rejection(
         expect(command_mod)._check_path_health.and_return(
             utils.PathHealth.OK
         ).once()
+    elif reject_case == "third-party-job":
+        # The table is fleet-wide, so a row this host serves neither end of is
+        # present and findable by name. Authorization still needs BOTH
+        # comparisons to hold: the caller IS this row's owner, so the
+        # local_host check passes, and only the remote_host check stops it.
+        # That is why a global table widens nothing (AR-1§3.3).
+        marker = rsync_mod.encode_request(
+            "job_elsewhere", config.BackupAction.DUMP
+        )
+        env["SSH_ORIGINAL_COMMAND"] = f"{marker} --server -loge. . /d"
+        expect(auth_info).parse.and_return(GOOD).once()
     else:  # pragma: no cover - guards an unhandled case label
         raise AssertionError(reject_case)
 
@@ -166,6 +191,7 @@ def expected_stderr(reject_case: str) -> str:
         "unmounted-remote-path": "remote_path is not mounted",
         "missing-remote-path": "remote_path does not exist",
         "bad-rsync-argv": "Authorization failed",
+        "third-party-job": "this host is not the remote for this job",
     }[reject_case]
 
 
