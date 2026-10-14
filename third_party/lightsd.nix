@@ -33,6 +33,8 @@ let
         # My CMakeLists.txt apparently doesn't set CFLAGS correctly
         # if the build type isn't specified in uppercase.
         "-DCMAKE_BUILD_TYPE=RELEASE"
+        # Oldest version supported by CMake:
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
       ];
 
       buildInputs = [
