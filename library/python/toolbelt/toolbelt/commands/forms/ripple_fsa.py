@@ -96,7 +96,7 @@ def _validate_date_range(
                 f"end date {end} must be later than "
                 f"start date {start}"
             )
-    return value
+    return " - ".join(date.replace("-", "/") for date in parts)
 
 
 # -- PDF helpers -------------------------------------------------------------
