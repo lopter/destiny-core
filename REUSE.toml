@@ -26,6 +26,8 @@ path = [
   "library/python/backups/.envrc",
   "library/python/backups/.gitignore",
   "library/python/backups/ruff.toml",
+  "library/python/lightsc/.envrc",
+  "library/python/lightsc/ruff.toml",
   "library/python/monfree/test_data/mtr_ipv4_aslookup_count_5.json",
   "library/python/monfree/test_data/mtr_ipv6_aslookup_count_5.json",
   "library/python/monfree/test_data/ripe_resource_lookup.json",

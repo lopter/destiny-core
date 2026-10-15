@@ -1,0 +1,4 @@
+# The lightsc sources follow the 80-column limit from
+# `library/python/AGENTS.md`; set ruff's formatter and linter to agree so
+# treefmt does not reflow them back to its 88-column default.
+line-length = 80

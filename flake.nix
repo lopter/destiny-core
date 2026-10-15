@@ -66,6 +66,7 @@
         ./library/python/acl_watcher/flake-module.nix
         ./library/python/backups/flake-module.nix
         ./library/python/hass-pam-authenticate/flake-module.nix
+        ./library/python/lightsc/flake-module.nix
         ./library/python/monfree/flake-module.nix
         ./library/python/ofxstatement/flake-module.nix
         ./library/python/qemu-backup-hooks/flake-module.nix
@@ -194,6 +195,7 @@
               {
                 "library/python/acl_watcher" = mkConfig self'.packages.acl-watcher;
                 "library/python/backups" = mkConfig self'.packages.backups;
+                "library/python/lightsc" = mkConfig self'.packages.lightsc;
                 "library/python/toolbelt" = mkConfig self'.packages.toolbelt;
                 "library/python/monfree" = mkConfig self'.packages.monfree;
                 "library/python/qemu-backup-hooks" = mkConfig self'.packages.qemu-backup-hooks;
