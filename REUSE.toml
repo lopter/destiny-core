@@ -23,6 +23,8 @@ path = [
   "library/go/fsflip/.envrc",
   "library/go/fsflip/go.mod",
   "library/go/fsflip/go.sum",
+  "library/python/andon/.envrc",
+  "library/python/andon/ruff.toml",
   "library/python/backups/.envrc",
   "library/python/backups/.gitignore",
   "library/python/backups/ruff.toml",
@@ -52,10 +54,13 @@ SPDX-License-Identifier = "CC0-1.0"
 # --- Own code that cannot carry a header ------------------------------------
 #
 # Console entry points: no filename extension, so `reuse annotate` refuses them.
+# PEP 561 markers: the file has to stay empty, a comment would be content.
 
 [[annotations]]
 path = [
+  "library/python/andon/bin/andon",
   "library/python/backups/bin/clan-destiny-backups",
+  "library/python/lightsc/lightsc/py.typed",
   "library/python/qemu-backup-hooks/bin/clan-destiny-qemu-backup-hooks",
   "library/python/toolbelt/bin/clan-destiny",
 ]

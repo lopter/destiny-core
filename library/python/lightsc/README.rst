@@ -26,8 +26,7 @@ requires Python ≥ 3.11, here is a complete example:
 
 
    async def example(url, targets):
-       client = await create_async_lightsd_connection(url)
-       try:
+       async with create_async_lightsd_connection(url) as client:
            click.echo("Connected to lightsd running at {}".format(client.url))
 
            lights_state = await client.apply(GetLightState(targets))
@@ -53,8 +52,6 @@ requires Python ≥ 3.11, here is a complete example:
 
                    batch.append(PowerState([b.label]))
                    batch.append(SetLightFromHSBK([b.label], *hsbk, transition_ms=transition_ms))
-       finally:
-           await client.close()
 
 
    @click.command()
@@ -77,6 +74,23 @@ requires Python ≥ 3.11, here is a complete example:
    if __name__ == "__main__":
        main()
 
+Connections
+-----------
+
+``create_async_lightsd_connection`` is an async context manager: it connects
+on entry and closes on exit, so the background reader task and the socket are
+released even if the body raises.
+
+To own the connection's lifetime yourself, which is what a daemon holding one
+open for as long as it runs needs, use the class directly:
+
+.. code-block:: python
+
+   client = lightsc.LightsClient(url=url)
+   await client.connect()
+   ...
+   await client.close()
+
 Urls
 ----
 
@@ -87,8 +101,13 @@ can therefore be copied from either place:
 
 .. code-block:: python
 
-   await create_async_lightsd_connection("tcp://localhost:62010")
-   await create_async_lightsd_connection("unix+jsonrpc:///run/lightsd/socket")
+   async with create_async_lightsd_connection("tcp://localhost:62010") as c:
+       ...
+
+   async with create_async_lightsd_connection(
+       "unix+jsonrpc:///run/lightsd/socket"
+   ) as c:
+       ...
 
 Calling ``create_async_lightsd_connection`` with no url runs ``lightsd
 --rundir`` to locate the socket of a lightsd installed on the same host.

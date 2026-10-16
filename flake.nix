@@ -64,6 +64,7 @@
         ./library/nix/flake-module.nix
 
         ./library/python/acl_watcher/flake-module.nix
+        ./library/python/andon/flake-module.nix
         ./library/python/backups/flake-module.nix
         ./library/python/hass-pam-authenticate/flake-module.nix
         ./library/python/lightsc/flake-module.nix
@@ -194,6 +195,17 @@
               in
               {
                 "library/python/acl_watcher" = mkConfig self'.packages.acl-watcher;
+                # `mkConfig` only exports `nativeBuildInputs`, which does not
+                # carry the runtime dependencies mypy needs to resolve `click`
+                # and `lightsc` in `andon/cli.py`.
+                "library/python/andon" =
+                  let
+                    base = mkConfig self'.packages.andon;
+                  in
+                  base
+                  // {
+                    extraPythonPackages = base.extraPythonPackages ++ self'.packages.andon.propagatedBuildInputs;
+                  };
                 "library/python/backups" = mkConfig self'.packages.backups;
                 "library/python/lightsc" = mkConfig self'.packages.lightsc;
                 "library/python/toolbelt" = mkConfig self'.packages.toolbelt;

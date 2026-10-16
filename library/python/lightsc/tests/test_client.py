@@ -75,15 +75,11 @@ def _reply_light_state(request: dict[str, Any]) -> dict[str, Any] | None:
 def test_apply_get_light_state() -> None:
     async def scenario() -> responses.Response:
         async with fake_lightsd.serve(reply=_reply_light_state) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 return await lightsd.apply(
                     req=requests.GetLightState(targets=["*"])
                 )
-            finally:
-                await lightsd.close()
 
     state = asyncio.run(scenario())
 
@@ -96,10 +92,8 @@ def test_apply_sends_the_documented_parameters() -> None:
 
     async def scenario() -> list[dict[str, Any]]:
         async with fake_lightsd.serve(reply=_reply_light_state) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 _ = await lightsd.apply(
                     req=requests.SetLightFromHSBK(
                         targets=["fugu"],
@@ -110,8 +104,6 @@ def test_apply_sends_the_documented_parameters() -> None:
                         transition_ms=600,
                     )
                 )
-            finally:
-                await lightsd.close()
             return fake.requests
 
     sent = asyncio.run(scenario())
@@ -129,13 +121,9 @@ def test_apply_raises_the_error_lightsd_returned() -> None:
 
     async def scenario() -> None:
         async with fake_lightsd.serve(reply=reply) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 _ = await lightsd.apply(req=requests.PowerOn(targets=["nope"]))
-            finally:
-                await lightsd.close()
 
     with pytest.raises(exceptions.LightsClientError) as excinfo:
         asyncio.run(scenario())
@@ -151,15 +139,11 @@ def test_apply_times_out_when_lightsd_stays_silent() -> None:
 
     async def scenario() -> None:
         async with fake_lightsd.serve(reply=reply) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 _ = await lightsd.apply(
                     req=requests.PowerOn(targets=["fugu"]), timeout=0.1
                 )
-            finally:
-                await lightsd.close()
 
     with pytest.raises(exceptions.LightsClientTimeoutError) as excinfo:
         asyncio.run(scenario())
@@ -182,10 +166,8 @@ def test_a_response_for_an_unknown_request_is_ignored() -> None:
 
     async def scenario() -> responses.Response:
         async with fake_lightsd.serve(reply=reply) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 with pytest.raises(exceptions.LightsClientTimeoutError):
                     _ = await lightsd.apply(
                         req=requests.PowerOn(targets=["fugu"]), timeout=0.1
@@ -193,8 +175,6 @@ def test_a_response_for_an_unknown_request_is_ignored() -> None:
                 return await lightsd.apply(
                     req=requests.PowerOff(targets=["fugu"])
                 )
-            finally:
-                await lightsd.close()
 
     answer = asyncio.run(scenario())
 
@@ -204,16 +184,12 @@ def test_a_response_for_an_unknown_request_is_ignored() -> None:
 def test_batch_answers_are_mapped_in_order() -> None:
     async def scenario() -> client.LightsCommandBatch:
         async with fake_lightsd.serve(reply=_reply_light_state) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 async with lightsd.batch() as batch:
                     batch.append(req=requests.PowerOn(targets=["fugu"]))
                     batch.append(req=requests.GetLightState(targets=["fugu"]))
                 return batch
-            finally:
-                await lightsd.close()
 
     batch = asyncio.run(scenario())
 
@@ -234,16 +210,12 @@ def test_batch_collects_the_errors_lightsd_returned() -> None:
 
     async def scenario() -> client.LightsCommandBatch:
         async with fake_lightsd.serve(reply=reply) as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 async with lightsd.batch() as batch:
                     batch.append(req=requests.PowerOn(targets=["fugu"]))
                     batch.append(req=requests.PowerOff(targets=["nope"]))
                 return batch
-            finally:
-                await lightsd.close()
 
     batch = asyncio.run(scenario())
 
@@ -261,10 +233,8 @@ def test_the_client_reconnects_when_lightsd_hangs_up() -> None:
             reply=_reply_light_state, drop_after_replies=1
         )
         async with serve as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 _ = await lightsd.apply(req=requests.PowerOn(targets=["fugu"]))
                 for _attempt in range(500):
                     if fake.connections >= 2 and lightsd.is_connected:
@@ -274,8 +244,6 @@ def test_the_client_reconnects_when_lightsd_hangs_up() -> None:
                     req=requests.PowerOff(targets=["fugu"])
                 )
                 return fake.connections, answer
-            finally:
-                await lightsd.close()
 
     connections, answer = asyncio.run(scenario())
 
@@ -287,15 +255,11 @@ def test_a_unix_socket_url_works() -> None:
     async def scenario(path: Path) -> responses.Response:
         serve = fake_lightsd.serve(reply=_reply_light_state, path=path)
         async with serve as fake:
-            lightsd = await lightsc.create_async_lightsd_connection(
-                url=fake.url
-            )
-            try:
+            connect = lightsc.create_async_lightsd_connection(url=fake.url)
+            async with connect as lightsd:
                 return await lightsd.apply(
                     req=requests.GetLightState(targets=["*"])
                 )
-            finally:
-                await lightsd.close()
 
     # tmp_path is not used here: a unix socket path is capped at ~100 bytes by
     # the kernel and pytest's per-test directory names are long enough to go

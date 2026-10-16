@@ -18,6 +18,7 @@ _ = setuptools.setup(
     url="https://www.lightsd.io/",
     license="GPL-3.0-only",
     packages=setuptools.find_namespace_packages(exclude=["tests", "tests.*"]),
+    package_data={"lightsc": ["py.typed"]},
     include_package_data=True,
     python_requires=">=3.11",
 )

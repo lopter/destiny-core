@@ -80,8 +80,8 @@ def test_turn_the_bulbs_red_and_put_them_back() -> None:
 
 async def _scenario() -> LiveResult:
     assert _URL is not None
-    lightsd = await lightsc.create_async_lightsd_connection(url=_URL)
-    try:
+    connect = lightsc.create_async_lightsd_connection(url=_URL)
+    async with connect as lightsd:
         before = await _light_state(lightsd=lightsd)
         try:
             await _set_red(lightsd=lightsd)
@@ -92,8 +92,6 @@ async def _scenario() -> LiveResult:
             lightsd=lightsd,
             predicate=lambda bulbs: _matches(bulbs=bulbs, expected=before),
         )
-    finally:
-        await lightsd.close()
     return LiveResult(before=before, after=after, restored=restored)
 
 

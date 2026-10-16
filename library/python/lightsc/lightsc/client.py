@@ -23,7 +23,7 @@ import os
 import types
 import urllib.parse
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any, NamedTuple, Self
 
 from . import exceptions, requests, responses
@@ -38,14 +38,18 @@ _UNIX_SCHEMES = ("unix", "unix+jsonrpc")
 _TCP_SCHEMES = ("tcp", "tcp+jsonrpc")
 
 
+@contextlib.asynccontextmanager
 async def create_async_lightsd_connection(
     url: str | None = None,
-) -> AsyncJSONRPCLightsClient:
+) -> AsyncGenerator[AsyncJSONRPCLightsClient]:
     client = AsyncJSONRPCLightsClient(
         url=url if url is not None else await get_lightsd_unix_socket_async()
     )
     await client.connect()
-    return client
+    try:
+        yield client
+    finally:
+        await client.close()
 
 
 def create_lightsd_connection(url: str | None = None) -> None:
