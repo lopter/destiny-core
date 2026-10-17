@@ -19,15 +19,7 @@ from typing import Any, Optional
 
 from . import utils
 
-
-def _packaged_policy_names() -> list[str]:
-    """The stems of the .hcl policies shipped under toolbelt.vault_policies,
-    used as the choices for `rotate-approle --vault-policy` (AR-1§6.5)."""
-    return sorted(
-        entry.name[: -len(".hcl")]
-        for entry in resources.files("toolbelt.vault_policies").iterdir()
-        if entry.name.endswith(".hcl")
-    )
+_CONFIG_POLICY_SUBDIR = Path("library/vault-policies")
 
 
 @click.group(help="Hashicorp's Vault ops")
@@ -360,6 +352,26 @@ def _unseal(unseal_key: str) -> None:
         sys.exit(1)
 
 
+def _complete_policy_name(
+    ctx: click.Context,
+    param: click.Parameter,
+    incomplete: str,
+) -> list[str]:
+    """Shell completion for --vault-policy.
+
+    Completion runs before the group callback, so `ctx.obj` is not populated
+    yet and the destiny-config build output is read straight from the
+    environment. A `--destiny-config-out` passed on the command line is
+    therefore not reflected here, but the wrapped `clan-destiny` sets the env
+    var, which is how the tool is normally invoked.
+    """
+    config_out = os.environ.get("DESTINY_CONFIG_OUT")
+    names = _available_policy_names(
+        Path(config_out) if config_out else None,
+    )
+    return [name for name in names if name.startswith(incomplete)]
+
+
 @vault.command(
     name="rotate-approle",
     help="""Replace the given AppRole credentials.
@@ -373,12 +385,14 @@ The following clan vars will be set for the given machine and var generator:
 @click.option(
     "--vault-policy",
     help=(
-        "Which packaged policy to attach (a toolbelt/vault_policies/*.hcl "
-        "stem). Defaults to the policy named like --role. The policy NAME is "
-        "decoupled from the AppRole name, so e.g. `--role backups "
-        "--vault-policy ssh-backups-signer`."
+        "Which policy to attach, by name (an .hcl file stem). Resolved from "
+        "the policies packaged with this tool first, then from "
+        f"{_CONFIG_POLICY_SUBDIR}/ under --destiny-config-out. Defaults to "
+        "the policy named like --role. The policy NAME is decoupled from the "
+        "AppRole name, so e.g. `--role backups --vault-policy "
+        "ssh-backups-signer`."
     ),
-    type=click.Choice(_packaged_policy_names()),
+    shell_complete=_complete_policy_name,
 )
 @click.option(
     "--vault-policy-path",
@@ -409,8 +423,10 @@ The following clan vars will be set for the given machine and var generator:
     ),
     required=True,
 )
+@click.pass_context
 @utils.clan.ensure_root_directory
 def rotate_approle(
+    ctx: click.Context,
     role: str,
     vault_root_token_pass_name: str,
     vault_policy: Optional[str],
@@ -433,32 +449,23 @@ def rotate_approle(
     )
 
     vault_approle_path = f"auth/approle/role/{role}"
+    destiny_config_out = ctx.obj["destiny_config_out"]
 
     # Resolve the policy file (its NAME is the file stem, decoupled from the
     # AppRole name so e.g. role `backups` carries policy `ssh-backups-signer`;
-    # AR-1§6.4, AR-1§6.5). --vault-policy-path is an out-of-tree escape hatch; else the
-    # policy is the packaged toolbelt/vault_policies/<name>.hcl chosen by
-    # --vault-policy (a Choice, already validated by click) or, by default, the
-    # one named like --role (validated here against the same packaged set).
+    # AR-1§6.4, AR-1§6.5). --vault-policy-path is an out-of-tree escape hatch;
+    # else the name comes from --vault-policy or, by default, from --role, and
+    # `_resolve_policy_path` looks it up in this package and then in the
+    # deployment's own destiny-config build output.
     with contextlib.ExitStack() as stack:
         if vault_policy_path is not None:
             policy_path = vault_policy_path
         else:
-            vault_policy_name = vault_policy if vault_policy else role
-            if vault_policy_name not in _packaged_policy_names():
-                logging.error(
-                    f"No packaged vault policy named {vault_policy_name!r} "
-                    f"(looked for "
-                    f"toolbelt/vault_policies/{vault_policy_name}.hcl). Pass "
-                    f"--vault-policy with one of: "
-                    f"{', '.join(_packaged_policy_names())}."
-                )
-                sys.exit(1)
-            # Materialise the packaged .hcl to a real path for the duration of
-            # the `bao policy write` call (extracting from a zip if needed).
-            policies = resources.files("toolbelt.vault_policies")
-            ref = policies / f"{vault_policy_name}.hcl"
-            policy_path = stack.enter_context(resources.as_file(ref))
+            policy_path = _resolve_policy_path(
+                policy_name=vault_policy if vault_policy else role,
+                destiny_config_out=destiny_config_out,
+                stack=stack,
+            )
 
         vault_policy_name = policy_path.stem
 
@@ -510,3 +517,79 @@ def rotate_approle(
         vault_call(cmd)
 
     logging.info("All done")
+
+
+def _resolve_policy_path(
+    policy_name: str,
+    destiny_config_out: Path | None,
+    stack: contextlib.ExitStack,
+) -> Path:
+    """Return the path of the .hcl for `policy_name`.
+
+    Packaged policies win over deployment-specific ones, so a deployment
+    cannot silently shadow one of this package's names. `stack` owns the
+    lifetime of a packaged policy that has to be extracted from a zip import.
+    """
+    if policy_name in _packaged_policy_names():
+        policies = resources.files("toolbelt.vault_policies")
+        ref = policies / f"{policy_name}.hcl"
+        return stack.enter_context(resources.as_file(ref))
+
+    if destiny_config_out is not None:
+        policy_dir = destiny_config_out / _CONFIG_POLICY_SUBDIR
+        config_policy = policy_dir / f"{policy_name}.hcl"
+        if config_policy.is_file():
+            return config_policy
+
+    hint = ""
+    if destiny_config_out is None:
+        hint = (
+            " Deployment-specific policies are only visible once "
+            "`--destiny-config-out` or the `DESTINY_CONFIG_OUT` env var is "
+            "set; the wrapped `clan-destiny` from your NixOS / home-manager "
+            "profile sets it for you."
+        )
+    raise click.UsageError(
+        f"No vault policy named {policy_name!r}: looked for "
+        f"toolbelt/vault_policies/{policy_name}.hcl in this package, and for "
+        f"{_CONFIG_POLICY_SUBDIR}/{policy_name}.hcl under the destiny-config "
+        f"build output. Pass --vault-policy with one of: "
+        f"{', '.join(_available_policy_names(destiny_config_out))}; or "
+        f"--vault-policy-path to point at a file outside both."
+        f"{hint}"
+    )
+
+
+def _available_policy_names(destiny_config_out: Path | None) -> list[str]:
+    """Every name `--vault-policy` accepts: the packaged policies plus the
+    deployment-specific ones."""
+    return sorted(
+        set(_packaged_policy_names())
+        | set(_config_policy_names(destiny_config_out))
+    )
+
+
+def _packaged_policy_names() -> list[str]:
+    """The stems of the .hcl policies shipped under toolbelt.vault_policies
+    (AR-1§6.5). These are the site-independent ones."""
+    return sorted(
+        entry.name[:-len(".hcl")]
+        for entry in resources.files("toolbelt.vault_policies").iterdir()
+        if entry.name.endswith(".hcl")
+    )
+
+
+def _config_policy_names(destiny_config_out: Path | None) -> list[str]:
+    """The stems of the .hcl policies the deployment ships in its own
+    destiny-config build output. Empty when that output is not in reach, so a
+    missing --destiny-config-out narrows the choices rather than failing."""
+    if destiny_config_out is None:
+        return []
+    policy_dir = destiny_config_out / _CONFIG_POLICY_SUBDIR
+    if not policy_dir.is_dir():
+        return []
+    return sorted(
+        entry.name[:-len(".hcl")]
+        for entry in policy_dir.iterdir()
+        if entry.name.endswith(".hcl")
+    )
