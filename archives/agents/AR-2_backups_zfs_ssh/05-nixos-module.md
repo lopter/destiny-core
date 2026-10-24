@@ -213,7 +213,7 @@ in python3Packages.buildPythonApplication {
   pname = "backups"; /* … */
   nativeBuildInputs = [ makeWrapper ];
   nativeCheckInputs = runtimeTools ++ [ /* openbao dobles pytest … */ ];
-  makeWrapperArgs = [ "--prefix PATH : ${lib.makeBinPath runtimeTools}" ];
+  makeWrapperArgs = [ "--prefix" "PATH" ":" (lib.makeBinPath runtimeTools) ];
 }
 # flake-module.nix — the BARE package output must be buildable on darwin, where
 # `zfs` does not exist. The package function defaults `useZfs ? true`, but the

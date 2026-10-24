@@ -63,10 +63,14 @@ python3Packages.buildPythonPackage {
   ];
 
   makeWrapperArgs = [
-    "--prefix PATH : ${lib.makeBinPath runtimeTools}"
+    "--prefix"
+    "PATH"
+    ":"
+    (lib.makeBinPath runtimeTools)
     # The wrapped script bakes its deps into sys.path via site.addsitedir, so it
     # never needs PYTHONPATH; clear any inherited value so it can't inject/shadow
     # modules at runtime.
-    "--unset PYTHONPATH"
+    "--unset"
+    "PYTHONPATH"
   ];
 }

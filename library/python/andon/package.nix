@@ -27,6 +27,7 @@ buildPythonApplication {
   ];
 
   makeWrapperArgs = [
-    "--unset PYTHONPATH"
+    "--unset"
+    "PYTHONPATH"
   ];
 }
