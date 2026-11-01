@@ -23,7 +23,10 @@ let
           maybeExport = lib.optionalString export "export ";
           maybePrefix = lib.optionalString (builtins.stringLength varPrefix > 0) "${varPrefix}_";
         in
-        if builtins.isAttrs value then
+        # A value that coerces to a string is a leaf. A derivation, a flake
+        # input and a source tree are attribute sets that refer to themselves.
+        # Recursion into them does not stop.
+        if builtins.isAttrs value && !(lib.isStringLike value) then
           map (makePair path) (builtins.attrNames value)
         else
           "${maybeExport}${maybePrefix}${name}=${lib.escapeShellArg (toString value)}";
