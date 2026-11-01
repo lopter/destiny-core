@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 let
+  buildbot = import ./buildbot.nix;
   fakeSunPkgs = _final: prev: {
     redshift = prev.callPackage ./redshift.nix { };
   };
@@ -29,7 +30,8 @@ let
       ];
     });
   };
-  typesHvac = final: prev:
+  typesHvac =
+    final: prev:
     let
       packageOverrides = _py-final: _py-prev: {
         types-hvac = prev.python3Packages.callPackage ./pypi/types-hvac.nix { };
@@ -41,6 +43,7 @@ let
     };
 in
 [
+  buildbot
   fakeSunPkgs
   moinWiki
   monolightPkgs
