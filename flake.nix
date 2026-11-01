@@ -66,6 +66,7 @@
         ./library/python/acl_watcher/flake-module.nix
         ./library/python/andon/flake-module.nix
         ./library/python/backups/flake-module.nix
+        ./library/python/common/flake-module.nix
         ./library/python/hass-pam-authenticate/flake-module.nix
         ./library/python/lightsc/flake-module.nix
         ./library/python/monfree/flake-module.nix
