@@ -1,0 +1,18 @@
+{
+  "policies": [
+    {
+      "name": "admin",
+      "machines": [
+        "nsrv-aaa-shared",
+        "nsrv-ccc-ghost"
+      ],
+      "keyNames": [
+        "clan-admin-1"
+      ],
+      "refRule": {
+        "kind": "literal",
+        "ref": "refs/heads/wip"
+      }
+    }
+  ]
+}

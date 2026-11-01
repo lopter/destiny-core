@@ -1,0 +1,18 @@
+# These sources use a limit of 80 columns. Tell ruff, or treefmt formats them
+# to 88 columns.
+line-length = 80
+
+# `testing/` is test support that the package installs. Production code must
+# not import it. Each package that uses this package repeats this rule.
+[lint]
+extend-select = ["TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"clan_destiny.buildbot.common.testing".msg = """\
+is test support and belongs to a suite. Production code that wants a \
+socket pair should open one; production code that wants to read \
+netstrings should use clan_destiny.common.netstrings directly.\
+"""
+
+[lint.per-file-ignores]
+"tests/*" = ["TID251"]

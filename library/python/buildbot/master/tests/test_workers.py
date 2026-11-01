@@ -1,0 +1,252 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+"""Tests for the Wake-on-LAN latent worker.
+
+The master host has more than one interface, so a broadcast can go out
+on the tailnet. The tests use a fake socket and check the socket options
+in sequence, because a wake on the wrong interface looks like a host
+that did not wake.
+"""
+
+import socket
+import types
+from typing import Any, Self, cast
+
+import dobles  # type: ignore[import-untyped]
+import pytest
+from buildbot import interfaces
+from buildbot.worker import latent
+from twisted.internet import defer, task
+from twisted.python import failure
+
+from clan_destiny.buildbot.master import workers
+from clan_destiny.buildbot.master.constants.workers import (
+    WOL_ADDRESS_REPEATS,
+    WOL_LIMITED_BROADCAST,
+    WOL_POLL_INTERVAL_SEC,
+    WOL_PORT,
+    WOL_RESEND_INTERVAL_SEC,
+    WOL_SYNC_BYTES,
+)
+
+MAC = "00:11:22:33:44:55"
+INTERFACE = "eth0"
+
+
+class _FakeSocket:
+    """Records what `wake` asks of a socket, in the order it asks."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.calls.append(("close",))
+
+    def setsockopt(self, level: int, option: int, value: Any) -> None:
+        self.calls.append(("setsockopt", level, option, value))
+
+    def sendto(self, payload: bytes, destination: Any) -> int:
+        self.calls.append(("sendto", payload, destination))
+        return len(payload)
+
+
+def _worker(interface: str = INTERFACE) -> workers.WolLatentWorker:
+    return workers.WolLatentWorker(
+        name="wks-aaa-builder", password="x", mac=MAC, interface=interface
+    )
+
+
+def test_the_socket_is_bound_to_the_interface_before_it_broadcasts() -> None:
+    """The bind must come before the send, or it has no effect on it."""
+    fake = _FakeSocket()
+    dobles.expect(socket).socket.with_args(
+        socket.AF_INET, socket.SOCK_DGRAM
+    ).and_return(fake).once()
+
+    _worker().wake()
+
+    options = [c for c in fake.calls if c[0] == "setsockopt"]
+    sends = [c for c in fake.calls if c[0] == "sendto"]
+    assert options[0] == (
+        "setsockopt",
+        socket.SOL_SOCKET,
+        socket.SO_BINDTODEVICE,
+        INTERFACE.encode(),
+    )
+    assert (
+        "setsockopt",
+        socket.SOL_SOCKET,
+        socket.SO_BROADCAST,
+        1,
+    ) in options
+    assert fake.calls.index(sends[0]) > fake.calls.index(options[0])
+
+
+def test_the_packet_goes_to_the_limited_broadcast_address() -> None:
+    """The bind selects the link, so a subnet broadcast is not necessary."""
+    fake = _FakeSocket()
+    dobles.allow(socket).socket.and_return(fake)
+
+    _worker().wake()
+
+    sent = next(c for c in fake.calls if c[0] == "sendto")
+    assert sent[2] == (WOL_LIMITED_BROADCAST, WOL_PORT)
+    assert sent[1] == workers.magic_packet(MAC)
+
+
+def test_an_empty_interface_is_refused_when_the_worker_is_built() -> None:
+    """The kernel reads an empty name as "unbind", which needs a capability.
+
+    Without this check, the error names the capability, not the empty value.
+    """
+    with pytest.raises(ValueError, match="interface name is empty"):
+        _worker(interface="   ")
+
+
+@pytest.mark.parametrize(
+    "mac", ["00:11:22:33:44", "00-11-22-33-44-55-66", "zz:11:22:33:44:55"]
+)
+def test_a_hardware_address_that_cannot_work_is_refused(mac: str) -> None:
+    """A packet with a bad address sends without error and wakes nothing."""
+    with pytest.raises(ValueError):
+        workers.magic_packet(mac)
+
+
+def test_the_packet_is_the_sync_bytes_then_the_address_repeated() -> None:
+    packet = workers.magic_packet(MAC)
+    address = bytes.fromhex("001122334455")
+    assert packet == b"\xff" * WOL_SYNC_BYTES + address * WOL_ADDRESS_REPEATS
+
+
+def test_the_wake_is_repeated_until_the_worker_attaches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker sends a packet each interval, because a packet can be lost.
+
+    A packet can also arrive while the host goes into suspend, and then
+    the interface does not listen yet.
+    """
+    clock = task.Clock()
+    worker = _worker()
+    monkeypatch.setattr(
+        workers.WolLatentWorker,
+        "master",
+        property(lambda _: types.SimpleNamespace(reactor=clock)),
+    )
+    sent: list[float] = []
+    monkeypatch.setattr(worker, "wake", lambda: sent.append(clock.seconds()))
+
+    outcome: list[Any] = []
+    worker.start_instance(build=cast(Any, None)).addBoth(outcome.append)
+    for _ in range(int(2.5 * WOL_RESEND_INTERVAL_SEC / WOL_POLL_INTERVAL_SEC)):
+        clock.advance(WOL_POLL_INTERVAL_SEC)
+    assert len(sent) == 3
+    assert not outcome
+
+    worker.conn = cast(Any, object())
+    clock.advance(WOL_POLL_INTERVAL_SEC)
+    assert outcome == [True]
+
+
+def test_a_host_that_never_attaches_is_a_terminal_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Buildbot does not retry `LatentWorkerCannotSubstantiate`."""
+    clock = task.Clock()
+    worker = _worker()
+    monkeypatch.setattr(
+        workers.WolLatentWorker,
+        "master",
+        property(lambda _: types.SimpleNamespace(reactor=clock)),
+    )
+    monkeypatch.setattr(worker, "wake", lambda: None)
+
+    outcome: list[Any] = []
+    worker.start_instance(build=cast(Any, None)).addBoth(outcome.append)
+    clock.advance(WOL_POLL_INTERVAL_SEC)
+    while not outcome:
+        clock.advance(WOL_POLL_INTERVAL_SEC)
+    (reason,) = outcome
+    assert isinstance(reason, failure.Failure)
+    assert reason.check(interfaces.LatentWorkerCannotSubstantiate)
+
+
+class _FakeConnection:
+    def __init__(self, reply: defer.Deferred[None]) -> None:
+        self._reply = reply
+
+    def remotePrint(self, message: str) -> defer.Deferred[None]:
+        return self._reply
+
+
+def test_an_attached_worker_that_answers_is_reused() -> None:
+    clock = task.Clock()
+    outcome: list[bool] = []
+    workers.answers(
+        cast(Any, _FakeConnection(defer.succeed(None))), clock, 10
+    ).addCallback(outcome.append)
+    assert outcome == [True]
+
+
+def test_an_attached_worker_that_does_not_answer_is_given_up_on() -> None:
+    """A host that suspended with a live connection never answers.
+
+    The connection does not fail until the kernel stops its
+    retransmissions. The timeout makes the master wake the host in seconds.
+    """
+    clock = task.Clock()
+    outcome: list[bool] = []
+    workers.answers(
+        cast(Any, _FakeConnection(defer.Deferred())), clock, 10
+    ).addCallback(outcome.append)
+    clock.advance(9)
+    assert not outcome
+    clock.advance(1)
+    assert outcome == [False]
+
+
+@pytest.mark.parametrize(
+    ("others", "asked"),
+    [(False, True), (True, False)],
+    ids=["idle-worker-is-asked", "busy-worker-is-not-asked"],
+)
+def test_only_an_idle_attached_worker_is_asked_to_answer(
+    monkeypatch: pytest.MonkeyPatch, others: bool, asked: bool
+) -> None:
+    """Only an idle worker gets a ping, because a busy worker can be slow.
+
+    A drop of its connection kills the running build. The build that
+    asks now counts as busy, so only other builds count.
+    """
+    worker = _worker()
+    this = object()
+    running = {this, object()} if others else {this}
+    worker.state = latent.States.SUBSTANTIATED
+    worker.conn = cast(Any, object())
+    monkeypatch.setattr(
+        workers.WolLatentWorker, "building", property(lambda _: running)
+    )
+    monkeypatch.setattr(
+        latent.AbstractLatentWorker,
+        "substantiate",
+        lambda self, wfb, build: defer.succeed(True),
+    )
+    checked: list[bool] = []
+
+    def check(wfb: Any, build: Any) -> defer.Deferred[bool]:
+        checked.append(True)
+        return defer.succeed(True)
+
+    monkeypatch.setattr(worker, "_substantiate_if_answering", check)
+
+    outcome: list[bool] = []
+    worker.substantiate(cast(Any, this), cast(Any, None)).addCallback(
+        outcome.append
+    )
+    assert outcome == [True]
+    assert bool(checked) is asked

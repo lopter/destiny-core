@@ -1,0 +1,42 @@
+{
+  "zones": {
+    "aaa": {
+      "receiver": "nsrv-aaa-receiver",
+      "store": "grpc://nsrv-aaa-receiver:62011"
+    },
+    "bbb": {
+      "receiver": "nsrv-bbb-receiver",
+      "store": "grpc://nsrv-bbb-receiver:62011"
+    }
+  },
+  "machines": {
+    "nsrv-aaa-shared": {
+      "zone": "aaa",
+      "target": "nsrv-aaa-shared.example.invalid",
+      "system": "x86_64-linux",
+      "owner": null,
+      "buildable": true
+    },
+    "wks-aaa-owned": {
+      "zone": "aaa",
+      "target": "wks-aaa-owned.example.invalid",
+      "system": "x86_64-linux",
+      "owner": "owner-a",
+      "buildable": true
+    },
+    "nsrv-bbb-owned": {
+      "zone": "bbb",
+      "target": "nsrv-bbb-owned.example.invalid",
+      "system": "x86_64-linux",
+      "owner": "owner-b",
+      "buildable": true
+    },
+    "wks-bbb-arm": {
+      "zone": "bbb",
+      "target": "wks-bbb-arm.example.invalid",
+      "system": "aarch64-linux",
+      "owner": "owner-b",
+      "buildable": false
+    }
+  }
+}

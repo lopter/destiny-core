@@ -1,0 +1,30 @@
+{
+  "policies": [
+    {
+      "name": "admin",
+      "machines": [
+        "nsrv-aaa-shared"
+      ],
+      "keyNames": [
+        "clan-admin-1"
+      ],
+      "refRule": {
+        "kind": "literal",
+        "ref": "refs/heads/wip"
+      }
+    },
+    {
+      "name": "user-owner-a",
+      "machines": [
+        "wks-aaa-owned"
+      ],
+      "keyNames": [
+        "clan-user-owner-a-1"
+      ],
+      "refRule": {
+        "kind": "ownerPrefix",
+        "prefix": "refs/heads"
+      }
+    }
+  ]
+}

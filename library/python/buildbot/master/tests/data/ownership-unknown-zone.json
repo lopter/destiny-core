@@ -1,0 +1,17 @@
+{
+  "zones": {
+    "aaa": {
+      "receiver": "nsrv-aaa-receiver",
+      "store": "grpc://nsrv-aaa-receiver:62011"
+    }
+  },
+  "machines": {
+    "nsrv-bbb-owned": {
+      "zone": "bbb",
+      "target": "nsrv-bbb-owned.example.invalid",
+      "system": "x86_64-linux",
+      "owner": "owner-b",
+      "buildable": true
+    }
+  }
+}
