@@ -8,5 +8,6 @@
 {
   imports = [
     ./common/flake-module.nix
+    ./vars-gate/flake-module.nix
   ];
 }

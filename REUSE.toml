@@ -32,6 +32,10 @@ path = [
   "library/python/buildbot/common/.envrc",
   "library/python/buildbot/common/mypy.ini",
   "library/python/buildbot/common/ruff.toml",
+  "library/python/buildbot/vars-gate/.envrc",
+  "library/python/buildbot/vars-gate/mypy.ini",
+  "library/python/buildbot/vars-gate/ruff.toml",
+  "library/python/buildbot/vars-gate/tests/data/generators.json",
   "library/python/common/.envrc",
   "library/python/common/mypy.ini",
   "library/python/common/ruff.toml",
@@ -77,6 +81,7 @@ SPDX-License-Identifier = "CC0-1.0"
 path = [
   "library/python/andon/bin/andon",
   "library/python/backups/bin/clan-destiny-backups",
+  "library/python/buildbot/vars-gate/bin/clan-destiny-vars-gate",
   "library/python/deploy-agent/bin/clan-destiny-deploy-agent",
   "library/python/lightsc/lightsc/py.typed",
   "library/python/qemu-backup-hooks/bin/clan-destiny-qemu-backup-hooks",

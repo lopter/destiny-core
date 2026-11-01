@@ -1,0 +1,41 @@
+{
+  "nsrv-aaa-shared": {
+    "defaultGroups": [],
+    "generators": {
+      "shared-prompted": {
+        "share": true,
+        "validationHash": null,
+        "dependencies": [],
+        "files": {
+          "password": {
+            "secret": true,
+            "deploy": true,
+            "neededFor": "services",
+            "relDir": "shared/shared-prompted"
+          }
+        },
+        "prompts": {}
+      },
+      "per-machine-cert": {
+        "share": false,
+        "validationHash": "sha256-UGxhY2Vob2xkZXItdmFsaWRhdGlvbi1oYXNoLQ=",
+        "dependencies": [],
+        "files": {
+          "cert": {
+            "secret": false,
+            "deploy": true,
+            "neededFor": "services",
+            "relDir": "per-machine/nsrv-aaa-shared/per-machine-cert"
+          },
+          "key": {
+            "secret": true,
+            "deploy": true,
+            "neededFor": "services",
+            "relDir": "per-machine/nsrv-aaa-shared/per-machine-cert"
+          }
+        },
+        "prompts": {}
+      }
+    }
+  }
+}
