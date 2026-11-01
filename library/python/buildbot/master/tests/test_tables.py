@@ -220,11 +220,22 @@ def test_a_rule_the_model_does_not_declare_is_refused(
 
 
 def test_the_two_tables_read_one_rule_the_same_way() -> None:
-    """`accepts_ref` delegates to `refs.RefRule`, as the signer does."""
-    assert (
-        tables.SigningPolicy.accepts_ref.__doc__
-        and "same function" in tables.SigningPolicy.accepts_ref.__doc__
+    """`accepts_ref` gives the answer of `refs.RefRule`, as the signer does."""
+    whole = tables.SigningPolicies.from_path(DATA / "signing-policies.json")
+    candidates = (
+        "refs/heads/wip",
+        "refs/heads/wip/topic",
+        "refs/heads/owner-a",
+        "refs/heads/owner-a/topic",
+        "refs/heads/owner-abc/topic",
+        "refs/heads/owner-b/topic",
+        "refs/tags/owner-a/topic",
     )
+    for policy in whole.policies:
+        assert isinstance(policy.ref_rule, (refs.LiteralRef, refs.OwnerPrefix))
+        for candidate in candidates:
+            accepted = policy.ref_rule.accepts(candidate)
+            assert policy.accepts_ref(candidate) is accepted
     rule = refs.OwnerPrefix(kind="ownerPrefix", prefix="refs/heads/owner-a")
     for ref, expected in (
         ("refs/heads/owner-a/topic", True),

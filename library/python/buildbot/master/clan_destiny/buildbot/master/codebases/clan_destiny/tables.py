@@ -200,10 +200,7 @@ class SigningPolicy(BaseModel):
     key_names: tuple[str, ...] = pydantic.Field(min_length=1)
 
     def accepts_ref(self, ref: str) -> bool:
-        """Return True if this policy covers `ref`.
-
-        The signer calls the same function, `refs.RefRule.accepts`.
-        """
+        """Return True if this policy covers `ref`, as the signer does."""
         return self.ref_rule.accepts(ref)
 
 
