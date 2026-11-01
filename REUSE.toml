@@ -83,6 +83,7 @@ path = [
   "library/python/qemu-backup-hooks/.gitignore",
   "library/python/qemu-backup-hooks/ruff.toml",
   "library/python/toolbelt/.envrc",
+  "library/python/toolbelt/ruff.toml",
   "library/python/toolbelt/tests/data/routing-policy.json",
   "library/rust/blogon/.envrc",
   "library/rust/blogon/.gitignore",

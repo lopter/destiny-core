@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 from .backups import backups
+from .buildbot import buildbot
 from .blogon import blogon
 from .forms import forms
 from .gitolite import gitolite
@@ -14,6 +15,7 @@ from .udm import udm
 
 __all__ = (
     "backups",
+    "buildbot",
     "blogon",
     "forms",
     "gitolite",

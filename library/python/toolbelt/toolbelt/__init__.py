@@ -47,6 +47,7 @@ def main(ctx: click.Context, destiny_config_out: Path | None) -> None:
 
 
 main.add_command(commands.backups)
+main.add_command(commands.buildbot)
 main.add_command(commands.blogon)
 main.add_command(commands.forms)
 main.add_command(commands.gitolite)
