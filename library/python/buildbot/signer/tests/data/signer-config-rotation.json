@@ -1,0 +1,65 @@
+{
+  "repository": "gitolite@git.example.invalid:louis/clan-destiny",
+  "buildHost": {
+    "host": "wks-aaa-builder.example.invalid",
+    "user": "clan-signer-store",
+    "identityPath": "/run/secrets/vars/shared/clan-destiny-signer-build-host-key/privateKey",
+    "knownHostsPath": "/etc/ssh/ssh_known_hosts"
+  },
+  "lsRemoteTimeoutSec": 15,
+  "signTimeoutSec": 900,
+  "policies": [
+    {
+      "policyName": "admin",
+      "machines": [
+        "nsrv-aaa-shared",
+        "wks-aaa-owned"
+      ],
+      "keyNames": [
+        "clan-admin-1",
+        "clan-admin-2"
+      ],
+      "secretKeyPaths": [
+        "/run/secrets/vars/shared/clan-destiny-signing-policy-admin-1/secret-key",
+        "/run/secrets/vars/shared/clan-destiny-signing-policy-admin-2/secret-key"
+      ],
+      "refRule": {
+        "kind": "literal",
+        "ref": "refs/heads/wip"
+      }
+    },
+    {
+      "policyName": "user-owner-a",
+      "machines": [
+        "wks-aaa-owned"
+      ],
+      "keyNames": [
+        "clan-user-owner-a-1"
+      ],
+      "secretKeyPaths": [
+        "/run/secrets/vars/shared/clan-destiny-signing-policy-user-owner-a-1/secret-key"
+      ],
+      "refRule": {
+        "kind": "ownerPrefix",
+        "prefix": "refs/heads/owner-a"
+      }
+    },
+    {
+      "policyName": "user-owner-b",
+      "machines": [
+        "nsrv-bbb-owned",
+        "wks-bbb-arm"
+      ],
+      "keyNames": [
+        "clan-user-owner-b-1"
+      ],
+      "secretKeyPaths": [
+        "/run/secrets/vars/shared/clan-destiny-signing-policy-user-owner-b-1/secret-key"
+      ],
+      "refRule": {
+        "kind": "ownerPrefix",
+        "prefix": "refs/heads/owner-b"
+      }
+    }
+  ]
+}
