@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+# The packages of `clan_destiny.buildbot`. `clan_destiny` and
+# `clan_destiny.buildbot` are namespace packages. Do not add an
+# `__init__.py` at either level, because several packages install there.
+{
+  imports = [
+    ./common/flake-module.nix
+  ];
+}
