@@ -1,0 +1,161 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+"""Tests for the numbering and the pruning of the roots on a receiver.
+
+Most tests replace `add_root` with a plain symlink.
+"""
+
+import json
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+import dobles  # type: ignore[import-untyped]
+import pytest
+
+from clan_destiny.deploy_agent import config, gcroots
+
+from . import fixtures
+
+DATA = fixtures.DATA
+
+MACHINE = "nsrv-aaa-shared"
+HASH = "0" * 32
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> config.Config:
+    """Return the fixture configuration, with its roots in `tmp_path`."""
+    payload = json.loads((DATA / "config.json").read_text())
+    payload["gcRootsDir"] = str(tmp_path / "gcroots")
+    return config.Config.model_validate_json(json.dumps(payload))
+
+
+@pytest.fixture
+def symlink_roots() -> Iterator[None]:
+    """Replace `nix-store --add-root` with a plain symlink."""
+
+    def add_root(link: Path, toplevel: str) -> None:
+        link.symlink_to(toplevel)
+
+    dobles.allow(gcroots).add_root.and_return_result_of(add_root)
+    yield
+
+
+def _toplevel(suffix: str) -> str:
+    return f"/nix/store/{HASH}-nixos-system-{MACHINE}-{suffix}"
+
+
+def _pinned(cfg: config.Config) -> dict[str, Path]:
+    directory = gcroots.machine_dir(cfg, MACHINE)
+    return {link.name: link.readlink() for link in directory.iterdir()}
+
+
+@pytest.mark.usefixtures("symlink_roots")
+def test_the_same_closure_is_pinned_once(cfg: config.Config) -> None:
+    """The same closure two times gets one root, not two."""
+    first = gcroots.register(cfg, MACHINE, _toplevel("a"))
+    again = gcroots.register(cfg, MACHINE, _toplevel("a"))
+
+    assert again == first
+    assert _pinned(cfg) == {"1": Path(_toplevel("a"))}
+
+
+@pytest.mark.usefixtures("symlink_roots")
+def test_a_different_closure_takes_a_new_generation(
+    cfg: config.Config,
+) -> None:
+    assert gcroots.register(cfg, MACHINE, _toplevel("a")) == 1
+    assert gcroots.register(cfg, MACHINE, _toplevel("b")) == 2
+
+
+@pytest.mark.usefixtures("symlink_roots")
+def test_pruning_keeps_that_many_distinct_closures(cfg: config.Config) -> None:
+    for suffix in "abcde":
+        gcroots.register(cfg, MACHINE, _toplevel(suffix))
+
+    pinned = set(_pinned(cfg).values())
+    assert len(pinned) == cfg.generations_kept
+    # The newest by number, not by the order of the directory entries.
+    assert Path(_toplevel("e")) in pinned
+    assert Path(_toplevel("a")) not in pinned
+
+
+@pytest.mark.usefixtures("symlink_roots")
+def test_a_closure_copied_again_becomes_the_newest(cfg: config.Config) -> None:
+    """An older closure that arrives again gets the newest root."""
+    for suffix in "abc":
+        gcroots.register(cfg, MACHINE, _toplevel(suffix))
+
+    assert gcroots.register(cfg, MACHINE, _toplevel("a")) == 4
+    gcroots.register(cfg, MACHINE, _toplevel("d"))
+
+    assert _pinned(cfg) == {
+        "3": Path(_toplevel("c")),
+        "4": Path(_toplevel("a")),
+        "5": Path(_toplevel("d")),
+    }
+
+
+@pytest.mark.usefixtures("symlink_roots")
+def test_the_newest_closure_copied_again_keeps_its_slot(
+    cfg: config.Config,
+) -> None:
+    gcroots.register(cfg, MACHINE, _toplevel("a"))
+    gcroots.register(cfg, MACHINE, _toplevel("b"))
+
+    assert gcroots.register(cfg, MACHINE, _toplevel("b")) == 2
+    assert set(_pinned(cfg)) == {"1", "2"}
+
+
+@pytest.mark.usefixtures("symlink_roots")
+def test_a_link_that_is_not_a_number_is_left_alone(cfg: config.Config) -> None:
+    """The pruning ignores an entry that is not a number."""
+    directory = gcroots.machine_dir(cfg, MACHINE)
+    directory.mkdir(parents=True)
+    (directory / "pinned-by-hand").symlink_to(_toplevel("kept"))
+
+    for suffix in "abcde":
+        gcroots.register(cfg, MACHINE, _toplevel(suffix))
+
+    assert (directory / "pinned-by-hand").readlink() == Path(_toplevel("kept"))
+
+
+def test_the_link_is_made_by_nix_without_substituters(
+    tmp_path: Path,
+) -> None:
+    """`add_root` runs `nix-store --add-root` without substituters."""
+    link = tmp_path / "1"
+    toplevel = _toplevel("a")
+    completed: subprocess.CompletedProcess[str] = subprocess.CompletedProcess(
+        args=[], returncode=0
+    )
+    dobles.expect(subprocess).run.with_args(
+        [
+            "nix-store",
+            "--option",
+            "substituters",
+            "",
+            "--realise",
+            "--add-root",
+            str(link),
+            toplevel,
+        ],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    ).and_return(completed).once()
+
+    gcroots.add_root(link, toplevel)
+
+
+def test_a_failed_link_is_an_error(tmp_path: Path) -> None:
+    failed = subprocess.CompletedProcess(
+        args=[], returncode=1, stderr="path is not valid\n"
+    )
+    dobles.allow(subprocess).run.and_return(failed)
+
+    with pytest.raises(gcroots.GcRootError, match="path is not valid"):
+        gcroots.add_root(tmp_path / "1", _toplevel("a"))

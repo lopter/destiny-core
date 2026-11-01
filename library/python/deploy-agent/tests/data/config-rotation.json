@@ -1,0 +1,40 @@
+{
+  "machine": "nsrv-aaa-shared",
+  "acceptedKeys": [
+    {
+      "name": "clan-admin-1",
+      "key": "YWRtaW4tb25lLXB1YmxpYy1oYWxmLW5vdC1yZWFsLWF0LWFsbA==",
+      "policyName": "admin"
+    },
+    {
+      "name": "clan-admin-2",
+      "key": "YWRtaW4tdHdvLXB1YmxpYy1oYWxmLW5vdC1yZWFsLWF0LWFsbA==",
+      "policyName": "admin"
+    }
+  ],
+  "integrityKeys": [
+    "cache.nixos.org-1:Y2FjaGUtbml4b3Mtb3JnLW9uZS1ub3QtcmVhbC1hdC1hbGw=",
+    "clan-admin-1:YWRtaW4tb25lLXB1YmxpYy1oYWxmLW5vdC1yZWFsLWF0LWFsbA==",
+    "clan-admin-2:YWRtaW4tdHdvLXB1YmxpYy1oYWxmLW5vdC1yZWFsLWF0LWFsbA=="
+  ],
+  "substituters": [],
+  "lockPath": "/run/clan-destiny-deploy.lock",
+  "zoneMachines": {
+    "nsrv-aaa-shared": [
+      {
+        "name": "clan-admin-1",
+        "key": "YWRtaW4tb25lLXB1YmxpYy1oYWxmLW5vdC1yZWFsLWF0LWFsbA==",
+        "policyName": "admin"
+      },
+      {
+        "name": "clan-admin-2",
+        "key": "YWRtaW4tdHdvLXB1YmxpYy1oYWxmLW5vdC1yZWFsLWF0LWFsbA==",
+        "policyName": "admin"
+      }
+    ]
+  },
+  "gcRootsDir": "/nix/var/nix/gcroots/clan-destiny",
+  "generationsKept": 3,
+  "unprivilegedUser": "clan-destiny-deploy",
+  "unprivilegedHome": "/var/cache/clan-destiny-deploy"
+}

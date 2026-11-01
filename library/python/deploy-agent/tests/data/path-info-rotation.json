@@ -1,0 +1,14 @@
+{
+  "__PATH__": {
+    "ca": null,
+    "narHash": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "narSize": 123456,
+    "references": [],
+    "registrationTime": 1761100000,
+    "signatures": [
+      "clan-admin-1:c2lnbmF0dXJlLWJ5dGVzLXRoYXQtYXJlLW5vdC1yZWFs",
+      "clan-admin-2:YW5vdGhlci1zaWduYXR1cmUtdGhhdC1pcy1ub3QtcmVhbA=="
+    ],
+    "ultimate": false
+  }
+}

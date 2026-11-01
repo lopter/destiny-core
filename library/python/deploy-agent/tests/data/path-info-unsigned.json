@@ -1,0 +1,11 @@
+{
+  "__PATH__": {
+    "ca": null,
+    "narHash": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "narSize": 123456,
+    "references": [],
+    "registrationTime": 1761100000,
+    "signatures": [],
+    "ultimate": true
+  }
+}

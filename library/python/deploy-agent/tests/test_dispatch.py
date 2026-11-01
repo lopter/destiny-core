@@ -1,0 +1,314 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+"""Tests for the dispatch of a request: the allowed operations, and each
+operation. The tests replace `provenance` and the privileged part of
+`activate` with doubles.
+"""
+
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import dobles  # type: ignore[import-untyped]
+import pytest
+
+from clan_destiny.deploy_agent import (
+    activate,
+    config,
+    dispatch,
+    gcroots,
+    protocol,
+    provenance,
+)
+
+from . import fixtures
+
+DATA = fixtures.DATA
+
+MACHINE = "nsrv-aaa-shared"
+#: A machine with an owner, in the zone of `MACHINE`. This host pins its
+#: roots, but does not activate its closures.
+OTHER_MACHINE = "wks-aaa-owned"
+OWNER_KEY = "clan-user-aaa-1"
+OWNER_POLICY = "user-aaa"
+HASH = "0" * 32
+
+#: The operations that the builder key and the master key allow.
+BUILDER_KEY = frozenset(
+    {protocol.Operation.PING, protocol.Operation.REGISTER_ROOT}
+)
+MASTER_KEY = frozenset({protocol.Operation.PING, protocol.Operation.DEPLOY})
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> config.Config:
+    """Return the fixture policy, with its roots and its lock in `tmp_path`."""
+    payload = json.loads((DATA / "config.json").read_text())
+    payload["gcRootsDir"] = str(tmp_path / "gcroots")
+    payload["lockPath"] = str(tmp_path / "lock")
+    payload["lockWaitSec"] = 0
+    return config.Config.model_validate_json(json.dumps(payload))
+
+
+@pytest.fixture(autouse=True)
+def symlink_roots() -> None:
+    """Replace `nix-store --add-root` with a plain symlink."""
+
+    def add_root(link: Path, toplevel: str) -> None:
+        link.symlink_to(toplevel)
+
+    dobles.allow(gcroots).add_root.and_return_result_of(add_root)
+
+
+def _toplevel(machine: str, suffix: str = "25.11") -> str:
+    return f"/nix/store/{HASH}-nixos-system-{machine}-{suffix}"
+
+
+def _request(op: str, machine: str, toplevel: str) -> bytes:
+    payload = {
+        "v": 1,
+        "op": op,
+        "machine": machine,
+        "toplevel": toplevel,
+        "request_id": f"tests/{op}-{machine}",
+    }
+    return _line(payload)
+
+
+def _deploy_request(toplevel: str) -> bytes:
+    return _line(
+        {
+            "v": 1,
+            "op": "deploy",
+            "toplevel": toplevel,
+            "action": "switch",
+            "request_id": "tests/deploy",
+        }
+    )
+
+
+def _line(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, separators=(",", ":")).encode() + b"\n"
+
+
+def _on_stdin(line: bytes) -> None:
+    dobles.allow(sys.stdin.buffer).readline.and_return(line)
+
+
+def _verifies(signers: frozenset[str]) -> None:
+    """Make the provenance checks pass, with `signers` as the signers."""
+    dobles.allow(provenance).verify_for_machine.and_return(signers)
+
+
+def _sentinel(captured: str) -> dict[str, Any]:
+    """Return the payload of the last reply line in `captured`."""
+    for line in reversed(captured.splitlines()):
+        if line.startswith("clan-destiny-deploy: "):
+            payload: dict[str, Any] = json.loads(
+                line[len("clan-destiny-deploy: ") :]
+            )
+            return payload
+    raise AssertionError(f"no result line in {captured!r}")
+
+
+def test_the_builders_key_cannot_deploy(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent refuses `deploy` from the builder key before any check."""
+    _on_stdin(_deploy_request(_toplevel(MACHINE)))
+    dobles.expect(activate).realise.never()
+    dobles.expect(provenance).verify.never()
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, BUILDER_KEY)
+
+    captured = capsys.readouterr()
+    assert "deploy is not an operation this key may ask for" in (captured.err)
+
+
+def test_the_masters_key_cannot_register_a_root(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent refuses `register-root` from the master key."""
+    _on_stdin(_request("register-root", MACHINE, _toplevel(MACHINE)))
+    _verifies(frozenset({"clan-admin-1"}))
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, MASTER_KEY)
+
+    captured = capsys.readouterr()
+    assert "register-root is not an operation this key may ask for" in (
+        captured.err
+    )
+    assert not gcroots.machine_dir(cfg, MACHINE).exists()
+
+
+def test_register_root_refuses_a_machine_outside_this_zone(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent refuses a root for a machine that is not in the zone."""
+    outside = "nsrv-bbb-owned"
+    _on_stdin(_request("register-root", outside, _toplevel(outside)))
+    _verifies(frozenset({"clan-admin-1"}))
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, BUILDER_KEY)
+
+    captured = capsys.readouterr()
+    assert "is not a machine of this host's zone" in captured.err
+    assert not gcroots.machine_dir(cfg, outside).exists()
+
+
+def test_register_root_pins_under_the_named_machines_policy(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A root for a zone machine uses the keys of that machine.
+
+    The keys of this host accept only the admin policy, thus they refuse
+    the closure.
+    """
+    toplevel = _toplevel(OTHER_MACHINE)
+    _on_stdin(_request("register-root", OTHER_MACHINE, toplevel))
+    _verifies(frozenset({OWNER_KEY}))
+
+    dispatch.handle(cfg, BUILDER_KEY)
+
+    result = _sentinel(capsys.readouterr().out)
+    assert result["op"] == "register-root"
+    assert result["machine"] == OTHER_MACHINE
+    assert result["root"] == 1
+    assert "generation" not in result
+    assert result["signer"] == OWNER_KEY
+    assert result["signer_policy"] == OWNER_POLICY
+    link = gcroots.machine_dir(cfg, OTHER_MACHINE) / "1"
+    assert link.readlink() == Path(toplevel)
+
+
+def test_ping_reports_the_keys_this_machine_accepts(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A ping reply has the accepted keys and the keys of the zone."""
+    _on_stdin(_line({"v": 1, "op": "ping"}))
+
+    dispatch.handle(cfg, MASTER_KEY)
+
+    result = _sentinel(capsys.readouterr().out)
+    assert result == {
+        "machine": MACHINE,
+        "op": "ping",
+        "accepted_keys": ["clan-admin-1"],
+        "zone_accepted_keys": {
+            MACHINE: ["clan-admin-1"],
+            OTHER_MACHINE: ["clan-admin-1", OWNER_KEY],
+        },
+    }
+
+
+def test_a_host_that_roots_nothing_reports_no_zone_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = json.loads((DATA / "config.json").read_text())
+    payload["zoneMachines"] = {}
+    payload["lockPath"] = str(tmp_path / "lock")
+    cfg = config.Config.model_validate_json(json.dumps(payload))
+    _on_stdin(_line({"v": 1, "op": "ping"}))
+
+    dispatch.handle(cfg, MASTER_KEY)
+
+    assert _sentinel(capsys.readouterr().out)["zone_accepted_keys"] is None
+
+
+def test_a_deployment_reports_after_the_activation(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent realises, checks, activates, then writes one reply."""
+    toplevel = _toplevel(MACHINE)
+    _on_stdin(_deploy_request(toplevel))
+    dobles.expect(activate).realise.with_args(cfg, toplevel).once()
+    dobles.expect(provenance).verify.with_args(cfg, toplevel).and_return(
+        frozenset({"clan-admin-1"})
+    ).once()
+    dobles.expect(activate).activate.with_args(
+        cfg, toplevel, protocol.Action.SWITCH
+    ).and_return((42, "25.11.20261022.abc1234")).once()
+
+    dispatch.handle(cfg, MASTER_KEY)
+
+    result = _sentinel(capsys.readouterr().out)
+    assert result["op"] == "deploy"
+    assert result["generation"] == 42
+    assert result["signer_policy"] == "admin"
+
+
+def test_a_closure_for_another_machine_is_not_even_realised(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The name check runs before the realise, thus nothing is fetched."""
+    _on_stdin(_deploy_request(_toplevel(OTHER_MACHINE)))
+    dobles.expect(activate).realise.never()
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, MASTER_KEY)
+
+    assert "Authorization failed" in capsys.readouterr().err
+
+
+def test_a_second_deployment_is_refused(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent refuses a deployment while an earlier unit still runs.
+
+    The earlier agent exited, thus the file lock is free. The running
+    unit refuses the deployment.
+    """
+    toplevel = _toplevel(MACHINE)
+    _on_stdin(_deploy_request(toplevel))
+    dobles.allow(activate).realise.and_return(None)
+    dobles.allow(provenance).verify.and_return(frozenset({"clan-admin-1"}))
+    dobles.allow(activate).read_generation_label.and_return("25.11")
+    dobles.allow(activate).unit_is_running.and_return(True)
+    dobles.expect(activate).run_unit.never()
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, MASTER_KEY)
+
+    captured = capsys.readouterr()
+    assert "still running from an earlier deployment" in captured.err
+    assert "clan-destiny-deploy: " not in captured.out
+
+
+def test_a_deployment_waits_for_an_earlier_unit_to_finish(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A deployment waits for an earlier unit that stops in time.
+
+    The test makes `sleep` return at once. The unit runs for two polls,
+    then stops.
+    """
+    payload = json.loads((DATA / "config.json").read_text())
+    payload["gcRootsDir"] = str(tmp_path / "gcroots")
+    payload["lockPath"] = str(tmp_path / "lock")
+    payload["lockWaitSec"] = 60
+    cfg = config.Config.model_validate_json(json.dumps(payload))
+    toplevel = _toplevel(MACHINE)
+    _on_stdin(_deploy_request(toplevel))
+    dobles.allow(time).sleep.and_return(None)
+    running = iter([True, True, False])
+    dobles.allow(activate).unit_is_running.and_return_result_of(
+        lambda unit: next(running)
+    )
+    dobles.allow(activate).realise.and_return(None)
+    dobles.allow(provenance).verify.and_return(frozenset({"clan-admin-1"}))
+    dobles.allow(activate).read_generation_label.and_return("25.11")
+    dobles.expect(activate).run_unit.and_return(0).once()
+    dobles.allow(activate).current_generation.and_return(43)
+
+    dispatch.handle(cfg, MASTER_KEY)
+
+    captured = capsys.readouterr()
+    assert "waiting up to 60s for clan-destiny-deploy-" in captured.err
+    assert _sentinel(captured.out)["generation"] == 43

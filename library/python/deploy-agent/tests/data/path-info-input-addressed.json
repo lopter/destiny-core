@@ -1,0 +1,15 @@
+{
+  "__PATH__": {
+    "ca": null,
+    "deriver": "/nix/store/00000000000000000000000000000000-nixos-system.drv",
+    "narHash": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "narSize": 123456,
+    "references": [],
+    "registrationTime": 1761100000,
+    "signatures": [
+      "clan-admin-1:c2lnbmF0dXJlLWJ5dGVzLXRoYXQtYXJlLW5vdC1yZWFs",
+      "cache.nixos.org-1:Y2FjaGUtc2lnbmF0dXJlLW5vdC1yZWFsLWVpdGhlcg=="
+    ],
+    "ultimate": false
+  }
+}
