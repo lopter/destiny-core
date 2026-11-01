@@ -9,6 +9,7 @@
   imports = [
     ./changesource/flake-module.nix
     ./common/flake-module.nix
+    ./evaluator/flake-module.nix
     ./vars-gate/flake-module.nix
   ];
 }

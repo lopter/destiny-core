@@ -1,0 +1,20 @@
+{
+  "repository": "gitolite@git.example.invalid:clan-destiny",
+  "flakeAttr": "nixosConfigurations",
+  "workers": 8,
+  "maxMemorySizeMib": 4096,
+  "gcRootsDir": "/var/lib/clan-evaluator/gcroots",
+  "stateDir": "/var/lib/clan-evaluator",
+  "recordsDir": "/var/lib/clan-evaluations",
+  "recordsKept": 3,
+  "peerUsers": [
+    "buildbot-worker"
+  ],
+  "lsRemoteTimeoutSec": 15,
+  "sourceTimeoutSec": 600,
+  "evaluateTimeoutSec": 3600,
+  "requestTimeoutSec": 30,
+  "graceSec": 60,
+  "deadlineSec": 4335,
+  "inhibitSleep": true
+}

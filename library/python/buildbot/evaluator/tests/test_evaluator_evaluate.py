@@ -1,0 +1,319 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+"""Tests of the nix-eval-jobs subprocess and of its garbage collection roots."""
+
+import json
+import signal
+import subprocess
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Self
+
+import dobles  # type: ignore[import-untyped]
+import pytest
+
+from clan_destiny.buildbot.evaluator import config, evaluate, models
+
+#: The data directory of this package.
+DATA = Path(__file__).parent / "data"
+
+COMMIT = "a" * 40
+REF = "refs/heads/wip"
+MACHINES = ("nsrv-aaa-shared", "wks-aaa-owned")
+
+_RECORD = {
+    "attr": "nsrv-aaa-shared",
+    "drvPath": f"/nix/store/{'b' * 32}-nixos-system-nsrv-aaa-shared.drv",
+    "outputs": {"out": f"/nix/store/{'c' * 32}-nixos-system-nsrv-aaa-shared"},
+    "name": "nixos-system-nsrv-aaa-shared-25.11",
+    "system": "x86_64-linux",
+    "cacheStatus": "notBuilt",
+}
+_AGGREGATE = {
+    "attr": "aggregate",
+    "error": "error: one of the dependencies failed",
+    "drvPath": f"/nix/store/{'d' * 32}-aggregate.drv",
+}
+
+
+class _FakeProcess:
+    """A stand-in for `subprocess.Popen`, used as a context manager.
+
+    Stub `kill_group` in each test that uses it. If not, `os.killpg`
+    sends a signal to the real process group of the fake `pid`.
+    """
+
+    PID = 424242
+
+    def __init__(self, lines: Sequence[bytes], returncode: int) -> None:
+        self.stdout: Iterator[bytes] = iter(lines)
+        self._returncode = returncode
+        self.pid = self.PID
+        self._exited = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def poll(self) -> int | None:
+        """Return None until `wait` is called."""
+        return self._returncode if self._exited else None
+
+    def wait(self, timeout: float | None = None) -> int:
+        """Mark the process as stopped and return its exit code."""
+        self._exited = True
+        return self._returncode
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> config.Config:
+    """Return the fixture configuration, with temporary directories.
+
+    The fixture goes through JSON, because the strict mode of pydantic
+    refuses a path as a `str` in a Python dictionary.
+    """
+    payload = json.loads((DATA / "evaluator-config.json").read_text())
+    payload["gcRootsDir"] = str(tmp_path / "gcroots")
+    payload["stateDir"] = str(tmp_path / "state")
+    payload["recordsDir"] = str(tmp_path / "records")
+    return config.Config.model_validate_json(json.dumps(payload))
+
+
+@pytest.fixture
+def log_path(tmp_path: Path) -> Path:
+    return tmp_path / "eval.log"
+
+
+def _popen(lines: Sequence[bytes], returncode: int) -> list[list[str]]:
+    """Replace `Popen`, and return the list of the argv that it gets."""
+    recorded: list[list[str]] = []
+
+    def run(argv: Sequence[str], **kwargs: object) -> _FakeProcess:
+        recorded.append(list(argv))
+        return _FakeProcess(lines, returncode)
+
+    dobles.allow(subprocess).Popen.and_return_result_of(run)
+    return recorded
+
+
+def _signals() -> list[tuple[int, int]]:
+    """Replace `kill_group`, and return the list of the signals."""
+    sent: list[tuple[int, int]] = []
+
+    def kill_group(pid: int, number: int) -> None:
+        sent.append((pid, number))
+
+    dobles.allow(evaluate).kill_group.and_return_result_of(kill_group)
+    return sent
+
+
+def test_a_group_that_will_not_die_is_escalated(
+    cfg: config.Config, log_path: Path
+) -> None:
+    """Check that `_terminate` sends SIGTERM, then SIGKILL, to the group."""
+    sent = _signals()
+    _popen([], 0)
+
+    class _Stubborn(_FakeProcess):
+        def wait(self, timeout: float | None = None) -> int:
+            if timeout is not None and not self._exited:
+                raise subprocess.TimeoutExpired(cmd="nix-eval-jobs", timeout=1)
+            self._exited = True
+            return 0
+
+    evaluate._terminate(_Stubborn([], 0), grace_sec=1)
+
+    assert [number for _, number in sent] == [
+        signal.SIGTERM,
+        signal.SIGKILL,
+    ]
+    assert {pid for pid, _ in sent} == {_FakeProcess.PID}
+
+
+def test_a_group_that_is_already_gone_is_not_signalled(
+    cfg: config.Config,
+) -> None:
+    sent = _signals()
+    finished = _FakeProcess([], 0)
+    finished.wait()
+
+    evaluate._terminate(finished, grace_sec=1)
+
+    assert sent == []
+
+
+def test_a_successful_run_yields_models_and_keeps_its_roots(
+    cfg: config.Config, log_path: Path
+) -> None:
+    calls = _popen([json.dumps(_RECORD).encode() + b"\n"], 0)
+    roots = evaluate.gc_roots_dir(cfg, COMMIT)
+
+    produced = list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+
+    assert len(produced) == 1
+    record = produced[0]
+    assert isinstance(record, models.JobSuccess)
+    assert record.out_path == _RECORD["outputs"]["out"]  # type: ignore[index]
+    assert roots.is_dir()
+    assert str(roots) in calls[0]
+
+
+def test_an_aggregate_record_is_classified_as_a_failure(
+    cfg: config.Config, log_path: Path
+) -> None:
+    """Check that a record with `error` and `drvPath` is a `JobError`."""
+    _popen([json.dumps(_AGGREGATE).encode() + b"\n"], 0)
+
+    produced = list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+
+    assert [type(record) for record in produced] == [models.JobError]
+
+
+def test_a_failed_run_carries_the_end_of_its_log(
+    cfg: config.Config, log_path: Path
+) -> None:
+    """Check that the error quotes this run, and not an earlier run."""
+    log_path.write_text(
+        f"{evaluate.RUN_HEADER}earlier\nerror: from the run before\n"
+        f"{evaluate.RUN_HEADER}this one\n"
+        "error: flake 'git+ssh://…' requires lock file changes\n"
+    )
+    _popen([], 1)
+
+    with pytest.raises(evaluate.EvaluationError) as raised:
+        list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+
+    assert "requires lock file changes" in str(raised.value)
+    assert "from the run before" not in str(raised.value)
+
+
+def test_the_tail_of_a_long_log_is_whole_lines(tmp_path: Path) -> None:
+    path = tmp_path / "long.log"
+    path.write_text("".join(f"line {index:05}\n" for index in range(5000)))
+
+    tail = evaluate.stderr_tail(path, budget=100)
+
+    assert tail.splitlines()[-1] == "line 04999"
+    assert all(line.startswith("line ") for line in tail.splitlines())
+    assert len(tail.encode()) <= 100
+
+
+def test_the_source_is_read_with_the_evaluations_lock_rules(
+    cfg: config.Config,
+) -> None:
+    """Check that `nix flake metadata` locks as nix-eval-jobs does."""
+    seen: list[list[str]] = []
+
+    def run(
+        argv: Sequence[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(
+            args=list(argv),
+            returncode=0,
+            stdout=json.dumps({"path": f"/nix/store/{'e' * 32}-source"}),
+            stderr="",
+        )
+
+    dobles.allow(subprocess).run.and_return_result_of(run)
+    evaluate.source_path(cfg, REF, COMMIT)
+
+    assert "--no-update-lock-file" in seen[0]
+    assert "--no-use-registries" in seen[0]
+
+
+def test_roots_go_with_their_record_and_not_before(
+    cfg: config.Config,
+) -> None:
+    """Check that only the commits in `keep` keep their roots."""
+    for commit in ("a" * 40, "b" * 40):
+        evaluate.gc_roots_dir(cfg, commit).mkdir(parents=True)
+        (evaluate.gc_roots_dir(cfg, commit) / "x.drv").touch()
+
+    evaluate.prune_gc_roots(cfg, keep={"a" * 40})
+
+    assert evaluate.gc_roots_dir(cfg, "a" * 40).is_dir()
+    assert not evaluate.gc_roots_dir(cfg, "b" * 40).exists()
+
+
+def test_a_line_that_is_not_json_kills_the_process(
+    cfg: config.Config, log_path: Path
+) -> None:
+    _popen([b"not json\n"], 0)
+    with pytest.raises(evaluate.EvaluationError, match="not JSON"):
+        list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+
+
+def test_a_record_that_is_json_and_not_a_record_kills_it_too(
+    cfg: config.Config, log_path: Path
+) -> None:
+    """Check that a record with no `drvPath` and no `error` is refused."""
+    _popen([json.dumps({"attr": "x"}).encode() + b"\n"], 0)
+    with pytest.raises(evaluate.EvaluationError, match="cannot read"):
+        list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+
+
+def test_dropping_roots_that_are_gone_is_not_an_error(
+    tmp_path: Path,
+) -> None:
+    evaluate.drop_gc_roots(tmp_path / "never-existed")
+
+
+def test_the_select_expression_names_exactly_the_machines_asked_for() -> None:
+    expression = evaluate.select_expression(MACHINES)
+    for machine in MACHINES:
+        assert f'"{machine}" = c."{machine}"' in expression
+    assert "config.system.build.toplevel" in expression
+
+
+def test_each_toplevel_carries_its_vars_metadata(cfg: config.Config) -> None:
+    """Check that each toplevel has its guarded vars metadata.
+
+    The metadata uses `builtins.tryEval`, thus a `throw` in the generators
+    of a machine does not stop the evaluation of its toplevel.
+    """
+    argv = evaluate.argv(cfg, REF, COMMIT, MACHINES)
+    select = argv[argv.index("--select") + 1]
+    for machine in MACHINES:
+        assert (
+            f'"{machine}" = c."{machine}".config.system.build.toplevel // {{'
+            f" {evaluate.VARS_ATTRIBUTE} = "
+        ) in select
+    assert select.count("builtins.tryEval") == len(MACHINES)
+    assert argv[argv.index("--apply") + 1] == evaluate.APPLY_EXPRESSION
+
+
+def test_the_extra_value_is_read_with_the_record() -> None:
+    record = models.parse_record({**_RECORD, "extraValue": {"ok": False}})
+    assert isinstance(record, models.JobSuccess)
+    assert record.extra_value == {"ok": False}
+
+
+def test_the_flake_reference_asks_for_every_ref(cfg: config.Config) -> None:
+    """Check that the flake URL has `allRefs=1`, `ref` and `rev`.
+
+    Without `allRefs=1`, nix fetches the bare commit, and the git server
+    refuses an object that it does not advertise.
+    """
+    flake = argv_flake(evaluate.argv(cfg, REF, COMMIT, MACHINES))
+    assert "allRefs=1" in flake
+    assert f"ref={REF}" in flake
+    assert f"rev={COMMIT}" in flake
+    assert flake.endswith(f"#{cfg.flake_attr}")
+
+
+def argv_flake(argv: list[str]) -> str:
+    """Return the argument of `--flake`."""
+    return argv[argv.index("--flake") + 1]
+
+
+def test_the_sleep_lock_wraps_the_subprocess(cfg: config.Config) -> None:
+    """Check that `systemd-inhibit` runs nix-eval-jobs."""
+    argv = evaluate.argv(cfg, REF, COMMIT, MACHINES)
+    assert argv[0] == "systemd-inhibit"
+    assert "--what=sleep" in argv
+    assert argv[argv.index("nix-eval-jobs")] == "nix-eval-jobs"
