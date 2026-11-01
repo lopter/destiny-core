@@ -7,6 +7,7 @@
 # `__init__.py` at either level, because several packages install there.
 {
   imports = [
+    ./changesource/flake-module.nix
     ./common/flake-module.nix
     ./vars-gate/flake-module.nix
   ];

@@ -29,6 +29,9 @@ path = [
   "library/python/backups/.gitignore",
   "library/python/backups/ruff.toml",
   "library/python/buildbot/.envrc",
+  "library/python/buildbot/changesource/.envrc",
+  "library/python/buildbot/changesource/mypy.ini",
+  "library/python/buildbot/changesource/ruff.toml",
   "library/python/buildbot/common/.envrc",
   "library/python/buildbot/common/mypy.ini",
   "library/python/buildbot/common/ruff.toml",
@@ -81,6 +84,7 @@ SPDX-License-Identifier = "CC0-1.0"
 path = [
   "library/python/andon/bin/andon",
   "library/python/backups/bin/clan-destiny-backups",
+  "library/python/buildbot/changesource/bin/clan-destiny-git-changesource",
   "library/python/buildbot/vars-gate/bin/clan-destiny-vars-gate",
   "library/python/deploy-agent/bin/clan-destiny-deploy-agent",
   "library/python/lightsc/lightsc/py.typed",

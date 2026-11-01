@@ -1,0 +1,3 @@
+# The sources use 80 columns. Without this value, treefmt reformats them
+# to 88 columns.
+line-length = 80
