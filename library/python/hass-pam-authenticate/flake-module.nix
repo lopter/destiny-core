@@ -4,7 +4,7 @@
 
 {
   perSystem =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     let
       hass-pam-authenticate = pkgs.python3Packages.buildPythonApplication {
         pname = "hass-pam-authenticate";
@@ -18,11 +18,13 @@
           setuptools-scm
         ];
 
-        dependencies = with pkgs.python3Packages; [
+        dependencies = [
+          config.packages.common
+        ]
+        ++ (with pkgs.python3Packages; [
           click
           python-pam
-          systemd-python
-        ];
+        ]);
 
         propagatedBuildInputs = with pkgs; [
           coreutils

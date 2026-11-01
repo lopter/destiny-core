@@ -16,7 +16,8 @@ from xmlrpc.server import (
     SimpleXMLRPCRequestHandler,
 )
 
-from . import systemd
+import clan_destiny.common.systemd
+
 from .types import AuthenticateResponse
 
 logger = logging.getLogger("server")
@@ -29,7 +30,9 @@ class UnixStreamXMLRPCRequestHandler(SimpleXMLRPCRequestHandler):
         return self.client_address
 
 
-class UnixStreamXMLRPCServer(systemd.UnixStreamServer, SimpleXMLRPCDispatcher):
+class UnixStreamXMLRPCServer(
+    clan_destiny.common.systemd.UnixStreamServer, SimpleXMLRPCDispatcher
+):
     def __init__(
         self,
         socket_name: str,
@@ -40,7 +43,7 @@ class UnixStreamXMLRPCServer(systemd.UnixStreamServer, SimpleXMLRPCDispatcher):
     ) -> None:
         self.logRequests = log_requests
         SimpleXMLRPCDispatcher.__init__(self, allow_none, encoding, use_builtin_types)
-        systemd.UnixStreamServer.__init__(
+        clan_destiny.common.systemd.UnixStreamServer.__init__(
             self,
             socket_name,
             UnixStreamXMLRPCRequestHandler,
