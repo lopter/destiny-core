@@ -852,6 +852,78 @@ class TestResolveDeployInputs(harness.StepTestCase):
             )
         )
         self.expect_outcome(result=results.FAILURE)
+        self.expect_log_file(
+            "passed-over", re.compile(r".*did not succeed.*: #1 \(failure\)$")
+        )
+        self.drain(self.run_step())
+
+    def test_a_newer_failed_build_is_passed_over_with_a_warning(
+        self,
+    ) -> None:
+        """The step deploys the older closure, and names the newer build.
+
+        The newer build did not copy its closure to the zone cache.
+        """
+        self._setup(
+            _PipelineRows.build(
+                buildid=651,
+                number=1,
+                result=results.SUCCESS,
+                signed_by=SIGNED_BY,
+            )
+            + _PipelineRows.build(
+                buildid=652,
+                number=2,
+                result=results.FAILURE,
+                signed_by=None,
+                toplevel=NEWER,
+            )
+            + _PipelineRows.build(
+                buildid=653,
+                number=3,
+                result=results.EXCEPTION,
+                signed_by=None,
+                toplevel=NEWER,
+            )
+        )
+        self.expect_outcome(
+            result=results.WARNINGS,
+            state_string=(
+                f"from {PIPELINE} #1, newer failed: #3 (exception), "
+                "#2 (failure) (warnings)"
+            ),
+        )
+        self.expect_property(PROPERTY_NIX_OUT_PATH, TOPLEVEL)
+        self.expect_property(PROPERTY_CLAN_GATE_OK, True)
+        self.expect_property(PROPERTY_CLAN_SOURCE_BUILD, 1)
+        self.expect_log_file(
+            "passed-over",
+            re.compile(r".*: #3 \(exception\), #2 \(failure\)$"),
+        )
+        self.drain(self.run_step())
+
+    def test_a_failed_build_of_another_branch_is_not_named(self) -> None:
+        """Only the builds of the deployed reference count."""
+        self._setup(
+            _PipelineRows.build(
+                buildid=661,
+                number=1,
+                result=results.SUCCESS,
+                signed_by=SIGNED_BY,
+            )
+            + _PipelineRows.build(
+                buildid=662,
+                number=2,
+                result=results.FAILURE,
+                signed_by=None,
+                branch=constants.SHARED_BRANCH,
+                toplevel=NEWER,
+            )
+        )
+        self.expect_outcome(
+            result=results.SUCCESS, state_string=f"from {PIPELINE} #1"
+        )
+        self.expect_property(PROPERTY_NIX_OUT_PATH, TOPLEVEL)
         self.drain(self.run_step())
 
     def test_an_unsigned_closure_is_refused_and_not_looked_past(

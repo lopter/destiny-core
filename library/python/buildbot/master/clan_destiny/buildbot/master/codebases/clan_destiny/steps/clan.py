@@ -114,44 +114,73 @@ class _Candidate:
         self.signed = PROPERTY_NIX_SIGNED_BY in properties
 
 
-#: The maximum number of recent pipeline builds that the lookup reads.
+#: The maximum number of recent finished pipeline builds that the lookup
+#: reads, of all references.
 _SCAN = 50
 
-#: The results of a complete pipeline build. WARNINGS is a build with
-#: stale vars, and the deploy step skips its closure.
+#: The results of a pipeline build whose closure can be deployed. WARNINGS
+#: is a build with stale vars, and the deploy step skips its closure.
 _USABLE = (results.SUCCESS, results.WARNINGS)
+
+
+class _Lookup:
+    """The result of `_newest_candidate`.
+
+    `passed_over` holds the number and the result of each finished build
+    of the reference that is newer than `candidate` and did not succeed.
+    """
+
+    def __init__(
+        self,
+        candidate: _Candidate | None,
+        passed_over: list[tuple[int, int]],
+    ) -> None:
+        self.candidate = candidate
+        self.passed_over = passed_over
+
+    def describe_passed_over(self) -> str:
+        """Return the builds in `passed_over`, as `#<number> (<result>)`."""
+        return ", ".join(
+            f"#{number} ({results.Results[result]})"
+            for number, result in self.passed_over
+        )
 
 
 @defer.inlineCallbacks
 def _newest_candidate(
     master: Any, pipeline_builder: str, branch: str
-) -> Generator[defer.Deferred[Any], Any, _Candidate | None]:
-    """Return the newest complete pipeline build of `branch` that has a
-    closure and a vars verdict.
+) -> Generator[defer.Deferred[Any], Any, _Lookup]:
+    """Find the newest pipeline build of `branch` that can be deployed.
 
-    Returns None if none of the last `_SCAN` builds matches. A build
-    that failed before its gate ran has no verdict, and the function
-    skips it.
+    The function reads the last `_SCAN` finished builds of
+    `pipeline_builder`, newest first. The candidate is the first build
+    of `branch` that ended with SUCCESS or WARNINGS and has a closure.
+    The function does not stop at a newer build of `branch` that ended
+    with another result. It records that build in `passed_over`.
+
+    The candidate is None if no build of the scan matches.
     """
     builds = yield master.data.get(
         ("builders", pipeline_builder, "builds"),
-        filters=[resultspec.Filter("results", "in", list(_USABLE))],
+        filters=[resultspec.Filter("complete", "eq", [True])],
         order=["-number"],
         limit=_SCAN,
     )
+    passed_over: list[tuple[int, int]] = []
     for build in builds:
         properties = yield master.data.get(
             ("builds", build["buildid"], "properties")
         )
         if _property(properties, "branch") != branch:
             continue
+        if build["results"] not in _USABLE:
+            passed_over.append((int(build["number"]), int(build["results"])))
+            continue
         candidate = _Candidate(build, properties)
         if not candidate.toplevel:
             continue
-        if PROPERTY_CLAN_GATE_OK not in properties:
-            continue
-        return candidate
-    return None
+        return _Lookup(candidate, passed_over)
+    return _Lookup(None, passed_over)
 
 
 class ResolveDeployInputs(buildstep.BuildStep):
@@ -161,17 +190,22 @@ class ResolveDeployInputs(buildstep.BuildStep):
     forced deployment does not, and without them the deploy step skips
     and reports success.
 
-    The step copies the properties of the newest pipeline build of this
-    machine and reference that has a closure and a vars verdict. The
-    verdict depends only on the commit and the machine, so the step can
-    reuse it. The receiver keeps only a few closures of each machine,
-    so the agent can fail to get an old closure from the zone cache.
+    The step copies the closure and the vars verdict of the newest
+    pipeline build of this machine and reference that ended with SUCCESS
+    or WARNINGS. The verdict depends only on the commit and the machine,
+    so the step can reuse it. The receiver keeps only a few closures of
+    each machine, so the agent can fail to get an old closure from the
+    zone cache.
+
+    A newer build of the reference that did not succeed has no closure
+    in the zone cache. The step uses the older build, gives WARNINGS,
+    and names the newer builds in its `passed-over` log.
 
     The agent on the target verifies the signature, so this step is not
     a security check.
 
-    The step fails if no build matches, or if the newest build is not
-    signed. It does not try an older build.
+    The step fails if no build matches, or if the build that it finds is
+    not signed. It does not try an older build in that case.
     """
 
     name = "clan-deploy-inputs"
@@ -194,17 +228,25 @@ class ResolveDeployInputs(buildstep.BuildStep):
     def run(self) -> Generator[defer.Deferred[Any], Any, int]:
         assert self.master is not None
         branch = self.getProperty("branch")
-        candidate = yield _newest_candidate(
+        lookup: _Lookup = yield _newest_candidate(
             self.master, self.pipeline_builder, branch
         )
+        if lookup.passed_over:
+            yield self.addCompleteLog(
+                "passed-over",
+                f"these {self.pipeline_builder} builds of {branch!r} did "
+                "not succeed, so their closures are not deployed: "
+                f"{lookup.describe_passed_over()}",
+            )
+        candidate = lookup.candidate
         if candidate is None:
             # buildbot discards the message of a `BuildStepFailed`
             # (`buildbot/process/buildstep.py:578-579`). This step has no
             # command log, so it writes the reason to a log.
             reason = (
-                f"no {self.pipeline_builder} build of {branch!r} has both "
-                f"a closure for {self.machine} and a vars verdict, in the "
-                f"last {_SCAN} of them; force the evaluation of that "
+                f"no {self.pipeline_builder} build of {branch!r} succeeded "
+                f"with a closure for {self.machine}, in the last {_SCAN} "
+                "finished builds; force the evaluation of that "
                 "reference first, which builds the closure, signs it and "
                 "copies it to this machine's cache"
             )
@@ -223,7 +265,13 @@ class ResolveDeployInputs(buildstep.BuildStep):
             yield self.addCompleteLog("resolve", reason)
             self.descriptionDone = "outside the signing policy"
             raise buildstep.BuildStepFailed(reason)
-        return self._adopt(candidate)
+        adopted = self._adopt(candidate)
+        if not lookup.passed_over:
+            return adopted
+        self.descriptionDone += (
+            f", newer failed: {lookup.describe_passed_over()}"
+        )
+        return results.worst_status(adopted, results.WARNINGS)
 
     def _adopt(self, candidate: _Candidate) -> int:
         properties = candidate.properties
@@ -381,10 +429,11 @@ class Deploy(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     refuses a request with other fields.
 
     Deployments of one machine run one at a time, but not always in the
-    order of their closures. Thus the step skips when a newer complete
-    pipeline build of the same machine and reference has another
-    closure, or an unsigned one. That newer build triggers its own
-    deployment.
+    order of their closures. Thus the step skips when a newer pipeline
+    build of the same machine and reference ended with SUCCESS or
+    WARNINGS and has another closure, or an unsigned one. That newer
+    build triggers its own deployment. A newer build that did not
+    succeed does not replace this deployment.
 
     `maxTime` limits the full request. The silence timeout stays,
     because the agent streams its output.
@@ -507,6 +556,9 @@ class Deploy(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         """Return the number of a newer pipeline build that replaces this
         deployment, or None.
 
+        Only a build that ended with SUCCESS or WARNINGS can replace the
+        deployment. A build that is still running cannot.
+
         Raises:
             BuildStepFailed: The build does not tell which pipeline build
                 it came from.
@@ -519,9 +571,10 @@ class Deploy(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
                 f"came from ({PROPERTY_CLAN_SOURCE_BUILD} is not set), so "
                 "it cannot tell whether a newer one replaced it"
             )
-        candidate: _Candidate | None = yield _newest_candidate(
+        lookup: _Lookup = yield _newest_candidate(
             self.master, self.pipeline_builder, self.getProperty("branch")
         )
+        candidate = lookup.candidate
         if candidate is None or candidate.number <= source:
             return None
         if candidate.signed and candidate.toplevel == self.toplevel:
