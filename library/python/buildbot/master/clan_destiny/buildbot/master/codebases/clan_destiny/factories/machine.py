@@ -12,7 +12,7 @@ always run.
 
 from buildbot import interfaces
 from buildbot.process import factory, properties
-from buildbot.steps import trigger, worker
+from buildbot.steps import trigger
 
 from clan_destiny.buildbot.master.codebases.clan_destiny import (
     settings,
@@ -55,8 +55,9 @@ def _codebase() -> settings.CodebaseSettings:
     return settings.current()
 
 
-#: Relative to the build directory. The links keep the outputs from the
-#: garbage collector between the build and the copy.
+#: Relative to the work directory of the shell steps. The links keep the
+#: outputs from the garbage collector between the build and the copy.
+#: `nix build` creates the directory.
 OUT_LINK_DIR = "out-links"
 OUT_LINK = f"{OUT_LINK_DIR}/result"
 
@@ -77,9 +78,6 @@ def initialize(
     toplevel = properties.Property(PROPERTY_NIX_OUT_PATH)
 
     build = factory.BuildFactory()
-    # `nix build --out-link` does not create the parent directory. The
-    # build directory is reused, so create the directory on each build.
-    build.addStep(worker.MakeDirectory(dir=OUT_LINK_DIR))
     build.addStep(
         steps_nix.Build(
             drv_path=properties.Property(PROPERTY_NIX_DRV_PATH),

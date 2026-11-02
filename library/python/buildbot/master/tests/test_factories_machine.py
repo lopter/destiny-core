@@ -149,17 +149,13 @@ def _flag(step: Any, name: str) -> bool:
 
 
 def test_every_step_that_feeds_the_next_one_halts() -> None:
-    """The pipeline stops at the first failure.
-
-    The upstream `MakeDirectory` sets `haltOnFailure` by default.
-    """
+    """The pipeline stops at the first failure."""
     halting = [
         step.step_class.__name__
         for step in _pipeline()
         if _flag(step, "haltOnFailure")
     ]
     assert halting == [
-        "MakeDirectory",
         "Build",
         "Sign",
         "Copy",
@@ -269,3 +265,18 @@ def test_a_receiver_outside_the_machine_table_is_refused(
         pytest.raises(tables.Error, match="nsrv-aaa-receiver is not in"),
     ):
         _pipeline()
+
+
+def test_the_out_links_are_removed_where_the_build_creates_them() -> None:
+    """`DropOutLinks` removes the directory of the out-link of `Build`.
+
+    Both shell steps run in the work directory of the build, so the two
+    relative paths name the same directory.
+    """
+    steps = {step.step_class.__name__: step for step in _pipeline()}
+    build, drop = steps["Build"], steps["DropOutLinks"]
+    assert "workdir" not in build.kwargs
+    assert "workdir" not in drop.kwargs
+    out_link = build.kwargs["out_link"]
+    out_link_dir = drop.kwargs["out_link_dir"]
+    assert out_link.startswith(f"{out_link_dir}/")
