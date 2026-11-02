@@ -324,6 +324,7 @@ class TestRegisterRoot(harness.StepTestCase):
                 workdir="wkdir",
                 command=_locked("nix-register-root", _ssh(self.RECEIVER)),
                 initial_stdin=request.to_line() + "\n",
+                max_time=settings.current().deploy.register_root_max_time_sec,
             )
             .stdout(stdout)
             .exit(exit_code)
@@ -390,6 +391,7 @@ class TestDeployProbe(harness.StepTestCase):
                 workdir="wkdir",
                 command=_ssh(self.TARGET),
                 initial_stdin=deploy_protocol.PingRequest().to_line() + "\n",
+                max_time=settings.current().deploy.probe_max_time_sec,
             )
             .stdout(stdout)
             .stderr(stderr)

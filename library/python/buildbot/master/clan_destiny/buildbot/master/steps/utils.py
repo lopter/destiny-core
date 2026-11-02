@@ -11,6 +11,10 @@ from buildbot import interfaces
 from buildbot.process import buildstep, remotecommand
 from twisted.internet import defer
 
+from clan_destiny.buildbot.master.constants.ssh import (
+    CONNECT_TIMEOUT_SEC as SSH_CONNECT_TIMEOUT_SEC,
+)
+
 _T = TypeVar("_T")
 
 
@@ -108,7 +112,7 @@ def ssh_command(
     identity: str,
     known_hosts: str,
     user: str = "root",
-    connect_timeout: int = 10,
+    connect_timeout: int = SSH_CONNECT_TIMEOUT_SEC,
 ) -> list[str]:
     """Make an ssh command line that does not use the ambient configuration.
 

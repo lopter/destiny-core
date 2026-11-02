@@ -29,6 +29,9 @@ class Build(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     name = "nix-build"
     # The steps that follow cannot sign or copy a closure that does not exist.
     haltOnFailure = True
+    # No `maxTime`: a closure build can take hours. The silence timeout
+    # stops a build that hangs, and the loss of the worker connection
+    # stops a build on a host that is gone.
     renderables = ("drv_path", "out_link")
 
     def __init__(

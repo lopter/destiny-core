@@ -354,6 +354,9 @@ class DeployProbe(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     buildbot keeps a build request queued for ever when the only worker
     of its builder is absent. Thus the deploy builders run on the
     master-local worker, and this step decides if the target is offline.
+
+    `maxTime` limits the probe. It is longer than the ssh connect
+    timeout, so an offline target gives the error of ssh.
     """
 
     name = "clan-deploy-probe"
@@ -375,6 +378,8 @@ class DeployProbe(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         self.target = steps_utils.rendered(target)
         self.identity = steps_utils.rendered(identity)
         self.known_hosts = steps_utils.rendered(known_hosts)
+        if "maxTime" not in kwargs:
+            kwargs["maxTime"] = settings.current().deploy.probe_max_time_sec
         kwargs = self.setupShellMixin(kwargs)
         steps_utils.SleepLockedShellMixin.__init__(self)
         buildstep.BuildStep.__init__(self, **kwargs)

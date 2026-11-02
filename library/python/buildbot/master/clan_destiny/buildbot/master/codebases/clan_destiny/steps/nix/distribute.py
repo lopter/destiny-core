@@ -104,6 +104,9 @@ class RegisterRoot(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     agent checks the closure against the keys of the named machine, not
     the keys of the receiver host.
 
+    `maxTime` limits the request. It is longer than the ssh connect
+    timeout, so an unreachable receiver gives the error of ssh.
+
     Args:
         machine: The machine of the closure.
         receiver: The ssh host name of the zone receiver, not its
@@ -137,6 +140,10 @@ class RegisterRoot(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         self.receiver = steps_utils.rendered(receiver)
         self.identity = steps_utils.rendered(identity)
         self.known_hosts = steps_utils.rendered(known_hosts)
+        if "maxTime" not in kwargs:
+            kwargs["maxTime"] = (
+                settings.current().deploy.register_root_max_time_sec
+            )
         kwargs = self.setupShellMixin(kwargs)
         steps_utils.SleepLockedShellMixin.__init__(self)
         buildstep.BuildStep.__init__(self, **kwargs)

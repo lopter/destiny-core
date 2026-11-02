@@ -16,6 +16,9 @@ import pydantic
 
 from clan_destiny.buildbot.master import settings as master_settings
 from clan_destiny.buildbot.master.codebases.clan_destiny import constants
+from clan_destiny.buildbot.master.constants.ssh import (
+    CONNECT_TIMEOUT_SEC as SSH_CONNECT_TIMEOUT_SEC,
+)
 from clan_destiny.buildbot.master.settings import BaseModel, UnixSocketPath
 
 
@@ -103,6 +106,19 @@ class Deploy(BaseModel):
     #: The deadline of the activation on a target. The step also has a
     #: silence timeout.
     activate_max_time_sec: int = pydantic.Field(default=2 * 3600, gt=0)
+    #: The deadline of the request that adds a root on a zone receiver.
+    #: The agent checks the signatures of the closure, and waits for
+    #: another request for the same machine. It must be longer than the
+    #: ssh connect timeout.
+    register_root_max_time_sec: int = pydantic.Field(
+        default=300, gt=SSH_CONNECT_TIMEOUT_SEC
+    )
+    #: The deadline of the probe of a target. The agent answers a ping
+    #: at once. It must be longer than the ssh connect timeout, so that an
+    #: offline target gives the connect error of ssh.
+    probe_max_time_sec: int = pydantic.Field(
+        default=120, gt=SSH_CONNECT_TIMEOUT_SEC
+    )
 
 
 class CodebaseSettings(BaseModel):

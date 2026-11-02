@@ -255,3 +255,23 @@ def test_the_evaluation_step_outlasts_the_client() -> None:
             evaluator_client_timeout_sec=600,
             evaluator_step_max_time_sec=600,
         )
+
+
+@pytest.mark.parametrize(
+    "field", ["register_root_max_time_sec", "probe_max_time_sec"]
+)
+def test_an_ssh_step_outlasts_the_ssh_connect_timeout(field: str) -> None:
+    """The step time limit must be longer than the connect timeout of ssh.
+
+    Then an unreachable host gives the error of ssh, not a step timeout.
+    """
+    identity = codebase_settings.SshIdentity(
+        identity_path=Path("/run/credentials/id"),
+        known_hosts_path=Path("/etc/ssh/ssh_known_hosts"),
+    )
+    with pytest.raises(ValueError, match="greater than 10"):
+        codebase_settings.Deploy.model_validate(
+            {"master": identity, "worker": identity, field: 10}
+        )
+    defaults = codebase_settings.Deploy(master=identity, worker=identity)
+    assert getattr(defaults, field) > 10
