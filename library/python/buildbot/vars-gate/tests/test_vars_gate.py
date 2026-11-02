@@ -10,6 +10,7 @@ shape that `nix eval` gives. The tests replace `nix eval` with a double.
 
 import copy
 import json
+import os
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -198,6 +199,12 @@ def _stale_validation_hash(source: Path, metadata: dict[str, Any]) -> None:
     )
 
 
+def _undecodable_validation_hash(
+    source: Path, metadata: dict[str, Any]
+) -> None:
+    (source / PER_MACHINE_DIR / gate.VALIDATION_HASH_NAME).write_bytes(b"\xff")
+
+
 def _hash_for_a_null_validation(source: Path, metadata: dict[str, Any]) -> None:
     (
         source / "vars/shared/shared-prompted" / gate.VALIDATION_HASH_NAME
@@ -279,6 +286,9 @@ _CASES: dict[str, Case] = {
     ),
     "validation-hash-stale": Case(
         break_tree=_stale_validation_hash, problem="does not match"
+    ),
+    "validation-hash-not-utf-8": Case(
+        break_tree=_undecodable_validation_hash, problem="could not read"
     ),
     "hash-without-a-validation": Case(
         break_tree=_hash_for_a_null_validation,
@@ -380,6 +390,19 @@ def test_check_machines(
         return
     assert not verdict.ok
     assert any(case.problem in problem for problem in verdict.problems), (
+        verdict.problems
+    )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_unreadable_validation_hash_is_a_problem(
+    good_source: Path,
+    nix_eval: list[tuple[list[str], object]],
+) -> None:
+    path = good_source / PER_MACHINE_DIR / gate.VALIDATION_HASH_NAME
+    path.chmod(0)
+    (verdict,) = _check(good_source, [MACHINE])
+    assert any("could not read" in problem for problem in verdict.problems), (
         verdict.problems
     )
 

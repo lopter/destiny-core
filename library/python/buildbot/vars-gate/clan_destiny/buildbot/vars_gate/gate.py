@@ -510,7 +510,12 @@ def check_validation(
             "been run against its current inputs"
         )
         return
-    if path.read_text().strip() != str(validation_hash):
+    try:
+        on_disk = path.read_text().strip()
+    except (OSError, UnicodeDecodeError) as ex:
+        yield f"{generator}: could not read {path}: {ex}"
+        return
+    if on_disk != str(validation_hash):
         yield (
             f"{generator}: the validation hash on disk does not match the "
             "one Nix computed; the generator must be run again"
