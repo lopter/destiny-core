@@ -69,20 +69,32 @@ def clamp_error(text: str, budget: int = MAX_ERROR_BYTES) -> str:
     """Return `text`, cut so that its JSON encoding fits in `budget` bytes.
 
     A cut text ends with a note that gives the number of removed
-    characters. The function counts encoded bytes, because JSON encodes a
+    characters. If `budget` cannot hold the note, the cut text has no
+    note. The function counts encoded bytes, because JSON encodes a
     control character in six bytes.
     """
     if _encoded_len(text) <= budget:
         return text
     note = "\n[{} more characters, see the service's log]"
     room = budget - _encoded_len(note.format(len(text)))
+    if room < 0:
+        return _cut(text, budget)
+    kept = _cut(text, room)
+    return kept + note.format(len(text) - len(kept))
+
+
+def _cut(text: str, budget: int) -> str:
+    """Return a start of `text` whose JSON encoding fits in `budget` bytes.
+
+    The result can be empty.
+    """
     kept = text
-    while kept and _encoded_len(kept) > room:
+    while kept and _encoded_len(kept) > budget:
         # Remove more than one character in each step, or a long text needs
         # many steps.
-        over = _encoded_len(kept) - room
-        kept = kept[: max(1, len(kept) - max(1, over // 6))]
-    return kept + note.format(len(text) - len(kept))
+        over = _encoded_len(kept) - budget
+        kept = kept[: len(kept) - max(1, over // 6)]
+    return kept
 
 
 def clamp_items(items: Sequence[str], budget: int) -> tuple[str, ...]:

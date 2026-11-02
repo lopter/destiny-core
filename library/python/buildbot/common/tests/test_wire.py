@@ -128,6 +128,26 @@ def test_a_clamped_error_says_how_much_it_dropped() -> None:
     assert "more characters, see the service's log" in clamped
 
 
+_NOTE_ONLY = "\n[100 more characters, see the service's log]"
+
+
+@pytest.mark.parametrize(
+    ("text", "budget", "clamped"),
+    [
+        pytest.param("x" * 100, 40, "x" * 40, id="no-room-for-the-note"),
+        pytest.param("x" * 100, 46, _NOTE_ONLY, id="room-for-the-note-only"),
+        pytest.param("\x01" * 100, 50, _NOTE_ONLY, id="no-room-for-one-escape"),
+        pytest.param("x" * 100, 0, "", id="no-room"),
+    ],
+)
+def test_a_small_budget_gives_a_text_that_fits(
+    text: str, budget: int, clamped: str
+) -> None:
+    """A budget that cannot hold the note and one character still ends."""
+    assert wire.clamp_error(text, budget) == clamped
+    assert len(json.dumps(clamped).encode()) - len(b'""') <= budget
+
+
 @contextlib.contextmanager
 def _streamed(raw: bytes) -> Iterator[socket.socket]:
     """Yield a socket that holds `raw`, with the write end shut down.
