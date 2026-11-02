@@ -33,7 +33,8 @@ def register(cfg: config.Config, machine: str, toplevel: str) -> int:
         The number of the root, which is always the newest.
 
     Raises:
-        GcRootError: The agent cannot create the directory or the root.
+        GcRootError: The agent cannot create or lock the directory, or it
+            cannot create the root.
     """
     directory = machine_dir(cfg, machine)
     try:
@@ -98,8 +99,14 @@ def _locked(directory: Path) -> Iterator[None]:
 
     Two pipelines can add a root for the same machine at the same time.
     The lock is on the directory, thus it adds no file to it.
+
+    Raises:
+        GcRootError: The agent cannot open the directory.
     """
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as ex:
+        raise GcRootError(f"could not lock {directory}: {ex}") from ex
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield

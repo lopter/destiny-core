@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import dobles  # type: ignore[import-untyped]
 import pytest
@@ -68,7 +69,18 @@ def test_locked_releases_on_failure(cfg: config.Config) -> None:
         pass
 
 
+def test_locked_refuses_a_lock_file_it_cannot_open(tmp_path: Path) -> None:
+    cfg = _config_with_lock_path(tmp_path / "missing" / "lock")
+    with (
+        pytest.raises(activate.LockError, match="could not open the lock"),
+        activate.locked(cfg),
+    ):
+        pass
+
+
 TOPLEVEL = f"/nix/store/{'0' * 32}-nixos-system-nsrv-aaa-shared-25.11"
+#: The `unprivileged_home` of the fixture policy.
+HOME = "/var/cache/clan-destiny-deploy"
 
 
 @pytest.mark.parametrize(
@@ -109,6 +121,45 @@ def test_a_failed_unit_is_an_activation_error(cfg: config.Config) -> None:
 
     with pytest.raises(activate.ActivationError, match="exited 4"):
         activate.activate(cfg, TOPLEVEL, protocol.Action.SWITCH)
+
+
+class StartCase(NamedTuple):
+    #: The error of `subprocess.run`.
+    error: OSError
+    #: A part of the message of the `ActivationError`.
+    message: str
+
+
+_START_CASES: dict[str, StartCase] = {
+    # `subprocess` gives the path of `cwd` for a failed `chdir`.
+    "a missing home": StartCase(
+        FileNotFoundError(2, "No such file or directory", HOME),
+        "could not start nix-store",
+    ),
+    "an unreadable home": StartCase(
+        PermissionError(13, "Permission denied", HOME),
+        "could not start nix-store",
+    ),
+    # A failed change of the user has no path.
+    "a refused change of the user": StartCase(
+        PermissionError(1, "Operation not permitted"),
+        "could not drop to",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [pytest.param(*case, id=name) for name, case in _START_CASES.items()],
+)
+def test_a_failed_start_of_the_realise_is_an_activation_error(
+    cfg: config.Config, error: OSError, message: str
+) -> None:
+    assert str(cfg.unprivileged_home) == HOME
+    dobles.allow(subprocess).run.and_raise(error)
+
+    with pytest.raises(activate.ActivationError, match=message):
+        activate.realise(cfg, TOPLEVEL)
 
 
 def _recorder(path: Path, log: Path) -> None:

@@ -42,7 +42,9 @@ class ActivationError(Exception):
 
 
 class LockError(Exception):
-    """Another deployment did not finish in time."""
+    """The agent cannot take the deployment lock, or another deployment
+    still runs.
+    """
 
 
 @contextlib.contextmanager
@@ -54,9 +56,15 @@ def locked(cfg: config.Config) -> Iterator[None]:
     for the unit.
 
     Raises:
-        LockError: Another deployment did not release the lock in time.
+        LockError: The agent cannot open the lock file, or another
+            deployment did not release the lock in time.
     """
-    fd = os.open(cfg.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fd = os.open(cfg.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as ex:
+        raise LockError(
+            f"could not open the lock file {cfg.lock_path}: {ex}"
+        ) from ex
     try:
 
         def take() -> bool:
@@ -312,8 +320,8 @@ def realise(cfg: config.Config, toplevel: str) -> None:
     process with threads.
 
     Raises:
-        ActivationError: The agent cannot change the user, or the realise
-            failed.
+        ActivationError: The agent cannot change the user or start
+            `nix-store`, or the realise failed.
     """
     cache = cfg.unprivileged_home / ".cache"
     env = {
@@ -344,10 +352,21 @@ def realise(cfg: config.Config, toplevel: str) -> None:
             extra_groups=[],
             env=env,
         )
-    except (KeyError, PermissionError) as ex:
+    except KeyError as ex:
         raise ActivationError(
             f"could not drop to {cfg.unprivileged_user!r} to realise "
             f"{toplevel}: {ex}"
+        ) from ex
+    except OSError as ex:
+        # `subprocess` puts the path of `cwd` or of the program in
+        # `filename`. A failed change of the user has no path.
+        if isinstance(ex, PermissionError) and ex.filename is None:
+            raise ActivationError(
+                f"could not drop to {cfg.unprivileged_user!r} to realise "
+                f"{toplevel}: {ex}"
+            ) from ex
+        raise ActivationError(
+            f"could not start nix-store to realise {toplevel}: {ex}"
         ) from ex
     if proc.returncode != 0:
         raise ActivationError(

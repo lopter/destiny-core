@@ -8,6 +8,7 @@ Most tests replace `add_root` with a plain symlink.
 """
 
 import json
+import os
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -149,6 +150,21 @@ def test_the_link_is_made_by_nix_without_substituters(
     ).and_return(completed).once()
 
     gcroots.add_root(link, toplevel)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_directory_that_cannot_be_locked_is_an_error(
+    cfg: config.Config,
+) -> None:
+    directory = gcroots.machine_dir(cfg, MACHINE)
+    directory.mkdir(parents=True)
+    # Without the read permission, `open` of the directory fails.
+    directory.chmod(0o300)
+    try:
+        with pytest.raises(gcroots.GcRootError, match="could not lock"):
+            gcroots.register(cfg, MACHINE, _toplevel("a"))
+    finally:
+        directory.chmod(0o700)
 
 
 def test_a_failed_link_is_an_error(tmp_path: Path) -> None:
