@@ -430,6 +430,75 @@ class TestDeployProbe(harness.StepTestCase):
         self.expect_outcome(result=results.SKIPPED)
         self.drain(self.run_step())
 
+    def offline(self, stderr: str) -> None:
+        """Run the probe with an ssh error, and expect SKIPPED."""
+        self.setup_probe(255, "", stderr)
+        self.expect_property(PROPERTY_CLAN_ONLINE, False, "clan-deploy-probe")
+        self.expect_outcome(result=results.SKIPPED)
+        self.drain(self.run_step())
+
+    def refused(self, stderr: str) -> None:
+        """Run the probe with an ssh error, and expect FAILURE."""
+        self.setup_probe(255, "", stderr)
+        self.expect_property(PROPERTY_CLAN_ONLINE, False, "clan-deploy-probe")
+        self.expect_outcome(result=results.FAILURE)
+        self.drain(self.run_step())
+
+    def test_a_refused_tcp_connection_is_offline(self) -> None:
+        self.offline(
+            f"ssh: connect to host {self.TARGET} port 22: Connection refused\n"
+        )
+
+    def test_a_target_without_a_route_is_offline(self) -> None:
+        self.offline(
+            f"ssh: connect to host {self.TARGET} port 22: No route to host\n"
+        )
+
+    def test_a_name_that_does_not_resolve_is_offline(self) -> None:
+        self.offline(
+            f"ssh: Could not resolve hostname {self.TARGET}: "
+            "Name or service not known\n"
+        )
+
+    def test_a_connection_that_sshd_drops_is_a_failure(self) -> None:
+        """sshd accepted the TCP connection, then dropped it.
+
+        sshd does this for `PerSourcePenalties`, for example after some
+        refused keys. Thus the target is not offline.
+        """
+        self.refused(
+            "Not allowed at this time\r\n"
+            "Connection closed by 100.64.0.7 port 22\n"
+        )
+
+    def test_the_older_message_for_a_dropped_connection_is_a_failure(
+        self,
+    ) -> None:
+        self.refused(
+            "kex_exchange_identification: Connection closed by remote host\n"
+        )
+
+    def test_a_reset_connection_is_a_failure(self) -> None:
+        self.refused("Connection reset by 100.64.0.7 port 22\n")
+
+    def test_a_timeout_after_the_tcp_connect_is_a_failure(self) -> None:
+        """A timeout during the banner exchange means that sshd is there."""
+        self.refused(
+            "Connection timed out during banner exchange\n"
+            "Connection to 100.64.0.7 port 22 timed out\n"
+        )
+
+    def test_a_connect_error_that_ssh_did_not_write_is_a_failure(
+        self,
+    ) -> None:
+        """Text from the far end that looks like a connect error is not one.
+
+        The pattern matches only a line that begins with `ssh: `.
+        """
+        self.refused(
+            "agent: connect to host db port 5432: Connection refused\n"
+        )
+
     def test_a_refused_key_is_a_failure(self) -> None:
         self.setup_probe(
             255, "", f"root@{self.TARGET}: Permission denied (publickey).\n"

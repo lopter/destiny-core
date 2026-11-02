@@ -274,12 +274,25 @@ def _unsigned_reason(*, builder: str, machine: str, ref: str) -> str:
     )
 
 
-#: The ssh errors when ssh did not reach the sshd of the target. ssh
-#: also exits 255 for a refused key or a changed host key.
+#: The ssh errors when the name did not resolve or the TCP connection
+#: failed. Only these errors mean that the target is offline.
+#:
+#: ssh also exits with 255 when it reached sshd. Do not add an error of
+#: that kind here, for example "Connection closed by <address>",
+#: "Connection reset by <address>" or a timeout during the banner
+#: exchange. ssh prints such an error when sshd drops a connection after
+#: the TCP connect, for example because of `MaxStartups` or
+#: `PerSourcePenalties`. OpenSSH 10.5p1 enables `PerSourcePenalties` by
+#: default. Each refused authentication adds 5 seconds of penalty to the
+#: source address. At 15 seconds, sshd drops all the connections from
+#: that address, for up to 10 minutes. Thus a refused key gives a refused
+#: key error first, and then dropped connections. Both are FAILURE.
 _UNREACHABLE = re.compile(
-    r"Connection timed out|Connection refused|No route to host"
-    r"|Network is unreachable|Could not resolve hostname"
-    r"|Operation timed out|Host is down|Connection closed by remote host"
+    r"^ssh: (?:connect to host \S+ port \S+: "
+    r"(?:Connection timed out|Connection refused|No route to host"
+    r"|Network is unreachable|Host is down)"
+    r"|Could not resolve hostname )",
+    re.MULTILINE,
 )
 
 
