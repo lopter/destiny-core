@@ -6,6 +6,8 @@
 select a signing policy from the branch of a build.
 """
 
+import json
+from pathlib import Path
 from typing import Any, TypeVar, cast
 
 import pytest
@@ -20,6 +22,8 @@ from clan_destiny.buildbot.master.codebases.clan_destiny.factories import (
     machine as factories_machine,
 )
 from clan_destiny.buildbot.master.steps import utils as steps_utils
+
+from . import fixtures
 
 _T = TypeVar("_T")
 
@@ -236,3 +240,32 @@ def test_every_shell_step_on_the_build_host_holds_the_sleep_lock() -> None:
             step.step_class.__name__
         )
         assert step.step_class.sleep_lock, step.step_class.__name__
+
+
+def test_the_root_is_registered_on_the_ssh_target_of_the_receiver() -> None:
+    """ssh connects to the host name of the receiver, not to its name.
+
+    The receiver of a zone is a machine name. The strict host key check
+    accepts only the host names of the `known_hosts` file.
+    """
+    (register,) = [
+        step
+        for step in _pipeline()
+        if step.step_class.__name__ == "RegisterRoot"
+    ]
+    assert register.kwargs["receiver"] == "nsrv-aaa-receiver.example.invalid"
+
+
+def test_a_receiver_outside_the_machine_table_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A zone receiver without a machine row has no ssh target."""
+    table = json.loads((fixtures.DATA / "ownership.json").read_text())
+    del table["machines"]["nsrv-aaa-receiver"]
+    ownership = tmp_path / "ownership.json"
+    ownership.write_text(json.dumps(table))
+    with (
+        fixtures.installed(tmp_path / "alt", ownership=ownership),
+        pytest.raises(tables.Error, match="nsrv-aaa-receiver is not in"),
+    ):
+        _pipeline()

@@ -45,7 +45,9 @@ class BaseModel(pydantic.BaseModel):
 class Zone(BaseModel):
     """The receiver of a zone, and its store URI."""
 
-    #: The host where the deploy agent adds a garbage collector root.
+    #: The machine where the deploy agent adds a garbage collector root.
+    #: This is a machine name, not an ssh host name. Use
+    #: `Ownership.target_of` to connect to it.
     receiver: str
     #: The `grpc://host:port` store URI that the copy writes to.
     store: str
@@ -137,6 +139,26 @@ class Ownership(BaseModel):
                 "zone nor its receiver can be resolved"
             )
         return table.zones[entry.zone_name]
+
+    @classmethod
+    def target_of(cls, machine: str) -> str:
+        """Return the host name that ssh connects to for `machine`.
+
+        The host name can be different from the machine name. The strict
+        host key check accepts only the host names of `known_hosts`.
+
+        Raises:
+            Error: `machine` is not in the table.
+        """
+        table = cls._get(_paths().ownership_path)
+        entry = table.machines.get(machine)
+        if entry is None:
+            raise Error(
+                f"{machine} is not in the ownership table, so its ssh "
+                "target cannot be resolved. A zone receiver must be a "
+                "machine of the table"
+            )
+        return entry.target
 
     @classmethod
     @functools.cache

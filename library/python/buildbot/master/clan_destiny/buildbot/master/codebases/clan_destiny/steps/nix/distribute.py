@@ -103,6 +103,11 @@ class RegisterRoot(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     The receiver keeps the newest few closures of each machine. The
     agent checks the closure against the keys of the named machine, not
     the keys of the receiver host.
+
+    Args:
+        machine: The machine of the closure.
+        receiver: The ssh host name of the zone receiver, not its
+            machine name.
     """
 
     name = "nix-register-root"

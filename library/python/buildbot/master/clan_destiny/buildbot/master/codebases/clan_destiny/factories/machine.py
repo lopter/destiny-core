@@ -112,7 +112,9 @@ def initialize(
         clan_destiny_steps_nix.RegisterRoot(
             machine=machine,
             toplevel=toplevel,
-            receiver=zone.receiver,
+            # The receiver is a machine name. ssh connects to the host name
+            # that the `known_hosts` file has for it.
+            receiver=tables.Ownership.target_of(zone.receiver),
             identity=str(_codebase().deploy.worker.identity_path),
             known_hosts=str(_codebase().deploy.worker.known_hosts_path),
             doStepIf=clan_destiny_steps_nix.signed,

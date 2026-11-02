@@ -37,6 +37,20 @@
       "system": "aarch64-linux",
       "owner": "owner-b",
       "buildable": false
+    },
+    "nsrv-aaa-receiver": {
+      "zone": "aaa",
+      "target": "nsrv-aaa-receiver.example.invalid",
+      "system": "x86_64-linux",
+      "owner": null,
+      "buildable": false
+    },
+    "nsrv-bbb-receiver": {
+      "zone": "bbb",
+      "target": "nsrv-bbb-receiver.example.invalid",
+      "system": "x86_64-linux",
+      "owner": null,
+      "buildable": false
     }
   }
 }
