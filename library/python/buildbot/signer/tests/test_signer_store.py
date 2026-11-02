@@ -218,10 +218,11 @@ def test_a_failure_is_never_read_as_no_record(
     [
         build_host.OutputTooLarge("too much"),
         subprocess.TimeoutExpired(["ssh"], 5),
+        FileNotFoundError(2, "No such file or directory", "ssh"),
     ],
-    ids=["oversized", "timeout"],
+    ids=["oversized", "timeout", "no-ssh"],
 )
-def test_an_oversized_or_slow_answer_is_a_failure(
+def test_a_transport_failure_is_an_error(
     failure: Exception,
 ) -> None:
     dobles.allow(build_host).run_bounded.and_raise(failure)

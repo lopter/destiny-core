@@ -129,6 +129,11 @@ def read_record(
             f"the record of {commit} from {build_host.host} is larger "
             f"than {store.MAX_RECORD_BYTES} bytes"
         ) from ex
+    except OSError as ex:
+        raise Error(
+            f"could not start ssh to read the record of {commit} from "
+            f"{build_host.host}: {ex}"
+        ) from ex
     if proc.returncode == store.EXIT_NO_RECORD:
         return None
     if proc.returncode != 0:

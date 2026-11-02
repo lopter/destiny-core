@@ -282,20 +282,41 @@ def test_the_store_signed_in_is_the_one_this_signer_reaches(
     `nix store sign` signs what the store gives, thus the caller must not
     select the store.
     """
-    captured = _captured_commands(times=1)
+    environments: list[dict[str, str]] = []
+    captured = _captured_commands(times=1, environments=environments)
     _resolves_to(COMMIT)
     _, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
     (argv,) = captured
+    (environment,) = environments
     host = cfg.build_host
     assert argv[argv.index("--store") + 1] == (
         f"ssh-ng://{host.user}@{host.host}"
     )
     # Split the options as nix does, to find a quoting error.
-    options = shlex.split(_captured_environments[-1]["NIX_SSHOPTS"])
+    options = shlex.split(environment["NIX_SSHOPTS"])
     assert options[options.index("-i") + 1] == str(host.identity_path)
     assert "StrictHostKeyChecking=yes" in options
     assert f"UserKnownHostsFile={host.known_hosts_path}" in options
+
+
+def test_a_slow_signature_gives_the_time_that_was_left(
+    cfg: config.Config,
+) -> None:
+    """The message gives the time left for the key, not the full budget."""
+    dobles.allow(subprocess).run.and_raise(
+        subprocess.TimeoutExpired(["nix"], 12)
+    )
+    with pytest.raises(
+        sign.SigningError,
+        match=f"the 12 seconds left of {cfg.sign_timeout_sec}",
+    ):
+        sign._sign_with(
+            cfg=cfg,
+            key_file=Path("/run/secrets/key"),
+            toplevel=TOPLEVEL,
+            timeout_sec=12.0,
+        )
 
 
 def test_a_request_cannot_name_a_store(cfg: config.Config) -> None:
@@ -422,31 +443,33 @@ def _toplevel_of(machine: str) -> str:
     return f"/nix/store/{'0' * 32}-nixos-system-{machine}-25.11"
 
 
-#: The environment of each captured `nix store sign`, in order.
-_captured_environments: list[dict[str, str]] = []
-
-
-def _captured_commands(*, times: int) -> list[Sequence[str]]:
+def _captured_commands(
+    *, times: int, environments: list[dict[str, str]] | None = None
+) -> list[Sequence[str]]:
     """Expect `times` runs of `nix store sign`, and capture the commands.
 
     The test replaces `subprocess` and not `sign.sign`, thus the real
     command contains the key file. A third run is a third key.
+
+    Args:
+        environments: If given, the function adds the environment of each
+            run to this list, in order.
     """
     captured: list[Sequence[str]] = []
     dobles.expect(subprocess).run.with_args_validator(  # noqa: B018
-        _capture_into(captured)
+        _capture_into(captured, [] if environments is None else environments)
     ).and_return(_SIGNED).exactly(times).times
     return captured
 
 
 def _capture_into(
-    captured: list[Sequence[str]],
+    captured: list[Sequence[str]], environments: list[dict[str, str]]
 ) -> Callable[..., bool]:
     def validator(command: Sequence[str], **kwargs: object) -> bool:
         captured.append(list(command))
         environment = kwargs.get("env")
         assert isinstance(environment, dict)
-        _captured_environments.append(environment)
+        environments.append(environment)
         return True
 
     return validator

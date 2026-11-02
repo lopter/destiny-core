@@ -85,7 +85,7 @@ def _sign_with(
     except subprocess.TimeoutExpired as ex:
         raise SigningError(
             f"signing {toplevel} with {key_file} did not finish within "
-            f"{cfg.sign_timeout_sec} seconds"
+            f"the {timeout_sec:.0f} seconds left of {cfg.sign_timeout_sec}"
         ) from ex
     if proc.returncode != 0:
         stderr = proc.stderr.strip() or f"nix exited {proc.returncode}"
