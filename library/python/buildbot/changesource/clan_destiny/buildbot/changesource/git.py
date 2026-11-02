@@ -158,12 +158,7 @@ def send(
     fails. The shell hook retries on the exit status. Thus each failure
     must reach `task.react`, and the code must not only log it.
     """
-    # `trustRoots` replaces the system trust store. Thus the password goes
-    # only to a master with a certificate from the private authority.
-    descriptor = (
-        f"tls:host={host_of(master)}:port={port_of(master)}"
-        f":trustRoots={trust_roots}:timeout={timeout}"
-    )
+    descriptor = describe_endpoint(master, trust_roots, timeout)
 
     def react(
         reactor: twisted.internet.interfaces.IReactorCore,
@@ -216,9 +211,33 @@ def deliver(
     return delivery.addTimeout(timeout, reactor)
 
 
+def describe_endpoint(master: str, trust_roots: Path, timeout: int) -> str:
+    """Return the `clientFromString` description of the TLS connection.
+
+    Raises:
+        click.ClickException: `master` has no numeric port.
+    """
+    # `trustRoots` replaces the system trust store. Thus the password goes
+    # only to a master with a certificate from the private authority.
+    # A colon separates two arguments, thus quote the host and the path.
+    host = endpoints.quoteStringArgument(host_of(master))
+    roots = endpoints.quoteStringArgument(str(trust_roots))
+    return (
+        f"tls:host={host}:port={port_of(master)}"
+        f":trustRoots={roots}:timeout={timeout}"
+    )
+
+
 def host_of(master: str) -> str:
-    """Return the host part of `host:port`."""
-    return master.rsplit(":", 1)[0]
+    """Return the host part of `host:port`.
+
+    An IPv6 address can be in brackets, as in `[::1]:62009`. The result
+    does not contain the brackets.
+    """
+    host = master.rsplit(":", 1)[0]
+    if host.startswith("[") and host.endswith("]"):
+        return host[1:-1]
+    return host
 
 
 def port_of(master: str) -> str:

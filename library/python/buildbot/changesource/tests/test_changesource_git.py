@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, cast
 import dobles  # type: ignore[import-untyped]
 import pytest
 from click.testing import CliRunner
-from twisted.internet import defer, task
+from twisted.internet import defer, endpoints, task
 from twisted.internet.interfaces import IReactorTime
 from twisted.python import failure
 
@@ -40,32 +40,66 @@ def _describe_every_commit() -> None:
 
 class PortCase(NamedTuple):
     master: str
+    #: The host, or None when `port_of` must refuse the value.
+    host: str | None
     #: The port, or None when `port_of` must refuse the value.
     port: str | None
 
 
 _PORT_CASES: dict[str, PortCase] = {
-    "host and port": PortCase("forge.example:62009", "62009"),
-    "an address with a port": PortCase("10.0.0.1:62009", "62009"),
-    "no port": PortCase("forge.example", None),
-    "an empty port": PortCase("forge.example:", None),
-    "a named port": PortCase("forge.example:buildbot", None),
+    "host and port": PortCase("forge.example:62009", "forge.example", "62009"),
+    "an address with a port": PortCase("10.0.0.1:62009", "10.0.0.1", "62009"),
+    "an IPv6 address in brackets": PortCase(
+        "[fd00::1]:62009", "fd00::1", "62009"
+    ),
+    "no port": PortCase("forge.example", None, None),
+    "an empty port": PortCase("forge.example:", None, None),
+    "a named port": PortCase("forge.example:buildbot", None, None),
 }
 
 
 @pytest.mark.parametrize(
-    ("master", "port"),
+    ("master", "host", "port"),
     [pytest.param(*case, id=name) for name, case in _PORT_CASES.items()],
 )
 def test_the_master_address_is_parsed_rather_than_trusted(
-    master: str, port: str | None
+    master: str, host: str | None, port: str | None
 ) -> None:
     if port is None:
         with pytest.raises(Exception, match="must be host:port"):
             git.port_of(master)
         return
     assert git.port_of(master) == port
-    assert git.host_of(master) == master.rsplit(":", 1)[0]
+    assert git.host_of(master) == host
+
+
+@pytest.mark.parametrize(
+    ("master", "trust_roots", "host"),
+    [
+        pytest.param(
+            "forge.example:62009", "/etc/ca", "forge.example", id="plain"
+        ),
+        pytest.param("[fd00::1]:62009", "/etc/ca", "fd00::1", id="ipv6"),
+        pytest.param(
+            "forge.example:62009", "/etc/c:a\\b", "forge.example", id="path"
+        ),
+    ],
+)
+def test_the_endpoint_keeps_each_argument_whole(
+    master: str, trust_roots: str, host: str
+) -> None:
+    """A colon or a backslash in the host or the path stays in its value."""
+    description = git.describe_endpoint(master, Path(trust_roots), 30)
+
+    # `_parse` is the parser of `clientFromString`.
+    args, kwargs = endpoints._parse(description)  # type: ignore[no-untyped-call]
+    assert args == ["tls"]
+    assert kwargs == {
+        "host": host,
+        "port": "62009",
+        "trustRoots": trust_roots,
+        "timeout": "30",
+    }
 
 
 class UpdateCase(NamedTuple):
