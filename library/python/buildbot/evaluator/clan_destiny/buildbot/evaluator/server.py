@@ -318,7 +318,10 @@ class Handler(socketserver.StreamRequestHandler):
         except OSError as ex:
             logger.warning("could not list the records: %s", ex)
             return
-        evaluate.prune_gc_roots(self.config, recorded)
+        try:
+            evaluate.prune_gc_roots(self.config, recorded)
+        except OSError as ex:
+            logger.warning("could not prune the evaluation roots: %s", ex)
         self._prune_logs(recorded)
 
     def _prune_logs(self, recorded: set[str]) -> None:

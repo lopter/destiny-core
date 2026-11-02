@@ -312,8 +312,16 @@ def argv_flake(argv: list[str]) -> str:
 
 
 def test_the_sleep_lock_wraps_the_subprocess(cfg: config.Config) -> None:
-    """Check that `systemd-inhibit` runs nix-eval-jobs."""
+    """Check that `systemd-inhibit` runs the full nix-eval-jobs command."""
     argv = evaluate.argv(cfg, REF, COMMIT, MACHINES)
+    awake = cfg.model_copy(update={"inhibit_sleep": False})
+    command = evaluate.argv(awake, REF, COMMIT, MACHINES)
+
+    assert command[0] == "nix-eval-jobs"
+    start = argv.index("nix-eval-jobs")
     assert argv[0] == "systemd-inhibit"
-    assert "--what=sleep" in argv
-    assert argv[argv.index("nix-eval-jobs")] == "nix-eval-jobs"
+    assert "--what=sleep" in argv[1:start]
+    # `systemd-inhibit` stops at the first argument that is not an option.
+    # Thus each argument before the command must be an option.
+    assert all(option.startswith("--") for option in argv[1:start])
+    assert argv[start:] == command

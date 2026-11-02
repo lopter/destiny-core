@@ -338,6 +338,23 @@ def test_a_run_keeps_the_roots_of_what_it_recorded(
     assert not (cfg.gc_roots_dir / stale).exists()
 
 
+def test_a_failed_root_pruning_still_prunes_the_logs(
+    cfg: config.Config,
+) -> None:
+    """The error of `prune_gc_roots` is a warning, after the response."""
+    logs = cfg.state_dir / "logs"
+    logs.mkdir(parents=True)
+    unrecorded = [f"{index:040x}" for index in range(cfg.records_kept + 1)]
+    for commit in unrecorded:
+        (logs / f"{commit}.log").write_text("old\n")
+    denied = PermissionError(13, "Permission denied", str(cfg.gc_roots_dir))
+    dobles.allow(evaluate).prune_gc_roots.and_raise(denied)
+
+    _run(cfg, [_success(SHARED)])
+
+    assert len(list(logs.glob("*.log"))) == cfg.records_kept + 1
+
+
 def test_a_deleted_branch_keeps_no_record(
     cfg: config.Config, records_dir: Path
 ) -> None:
