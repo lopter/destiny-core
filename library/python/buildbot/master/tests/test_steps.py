@@ -549,6 +549,19 @@ _REFUSAL = json.dumps(
 )
 
 
+def test_ssh_command_reads_host_keys_from_known_hosts_only() -> None:
+    """Without `GlobalKnownHostsFile=/dev/null`, ssh also accepts a host key
+    from `/etc/ssh/ssh_known_hosts`."""
+    argv = steps_utils.ssh_command(
+        target=SIGNER_HOST,
+        identity=SIGNER_IDENTITY,
+        known_hosts="/run/clan-destiny/known_hosts",
+    )
+    assert "UserKnownHostsFile=/run/clan-destiny/known_hosts" in argv
+    assert "GlobalKnownHostsFile=/dev/null" in argv
+    assert "StrictHostKeyChecking=yes" in argv
+
+
 def _job(
     machine: str,
     vars: evaluator_protocol.VarsVerdict | None = None,

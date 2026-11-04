@@ -163,6 +163,7 @@ def test_the_record_is_read_over_the_signers_own_key() -> None:
     assert argv[argv.index("-i") + 1] == str(HOST.identity_path)
     assert "StrictHostKeyChecking=yes" in argv
     assert f"UserKnownHostsFile={HOST.known_hosts_path}" in argv
+    assert "GlobalKnownHostsFile=/dev/null" in argv
     assert argv[-4:] == [
         f"{HOST.user}@{HOST.host}",
         "--",

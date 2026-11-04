@@ -118,8 +118,10 @@ def ssh_command(
 
     `IdentitiesOnly` makes ssh try only `identity`, and not the keys of
     the agent or of `~/.ssh`. `StrictHostKeyChecking` refuses a host key
-    that is not in `known_hosts`. `BatchMode` makes a refused key fail
-    the command, and not wait at a prompt.
+    that is not in `known_hosts`, and `GlobalKnownHostsFile=/dev/null`
+    makes `known_hosts` the only file that ssh reads host keys from.
+    `BatchMode` makes a refused key fail the command, and not wait at a
+    prompt.
 
     Returns:
         The command line, without the remote command.
@@ -134,6 +136,8 @@ def ssh_command(
         "StrictHostKeyChecking=yes",
         "-o",
         f"UserKnownHostsFile={known_hosts}",
+        "-o",
+        "GlobalKnownHostsFile=/dev/null",
         "-o",
         f"ConnectTimeout={connect_timeout}",
         "-i",

@@ -147,17 +147,12 @@ class BuildHost(BaseModel):
     #: The private ssh key of the signer for that account.
     identity_path: Path
     #: The host keys of the build host. The check is strict, thus ssh
-    #: refuses an unknown host.
+    #: refuses an unknown host. ssh reads no other known hosts file.
     known_hosts_path: Path
     connect_timeout_sec: int = pydantic.Field(default=10, ge=1)
 
     def ssh_options(self) -> list[str]:
-        """Return all the ssh options, with no value left to a default.
-
-        `-F /dev/null` ignores the ssh configuration files.
-        `IdentitiesOnly` offers only this key. `BatchMode` makes a refused
-        key fail, not prompt.
-        """
+        """Return all the ssh options, with no value left to a default."""
         return [
             "-F",
             "/dev/null",
@@ -169,6 +164,8 @@ class BuildHost(BaseModel):
             "StrictHostKeyChecking=yes",
             "-o",
             f"UserKnownHostsFile={self.known_hosts_path}",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
             "-o",
             f"ConnectTimeout={self.connect_timeout_sec}",
             "-i",

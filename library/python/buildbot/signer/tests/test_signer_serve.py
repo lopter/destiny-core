@@ -298,6 +298,7 @@ def test_the_store_signed_in_is_the_one_this_signer_reaches(
     assert options[options.index("-i") + 1] == str(host.identity_path)
     assert "StrictHostKeyChecking=yes" in options
     assert f"UserKnownHostsFile={host.known_hosts_path}" in options
+    assert "GlobalKnownHostsFile=/dev/null" in options
 
 
 def test_a_slow_signature_gives_the_time_that_was_left(
