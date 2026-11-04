@@ -5,9 +5,9 @@
 """Issue the certificate authorities and the certificates of the CI fleet.
 
 The buildbot authority (Ed25519) signs the certificate of the worker
-listener of the master. The nix-grpc authority (ECDSA P-256) signs the
-certificates of the store copy link. Do not use the nix-grpc authority
-for a different purpose: `--client-ca` of nix-grpc-daemon accepts all the
+listener of the master. The nix-grpc-store authority (ECDSA P-256) signs the
+certificates of the store copy link. Do not use the nix-grpc-store authority
+for a different purpose: `--client-ca` of nix-grpc-store-daemon accepts all the
 certificates that it signs.
 """
 
@@ -20,7 +20,7 @@ from . import utils
 #: The `pass` directories of the authority keys. They are not clan vars,
 #: because no machine needs them.
 PASS_DIR_BUILDBOT = "net/clan-destiny/pki/buildbot"
-PASS_DIR_GRPC = "net/clan-destiny/pki/nix-grpc"
+PASS_DIR_NIX_GRPC_STORE = "net/clan-destiny/pki/nix-grpc-store"
 
 PASS_NAME_CA_KEY = "tls_ca_key"
 
@@ -28,9 +28,9 @@ VAR_BUILDBOT_CA_CERT = "clan-destiny-buildbot-common/pbTlsCaCert"
 VAR_BUILDBOT_CERT_CHAIN = "clan-destiny-buildbot-master/pbTlsCertChain"
 VAR_BUILDBOT_KEY = "clan-destiny-buildbot-master/pbTlsKey"
 
-VAR_GRPC_CA_CERT = "clan-destiny-nix-grpc-common/tlsCaCert"
-VAR_GRPC_CERT = "clan-destiny-nix-grpc/tlsCert"
-VAR_GRPC_KEY = "clan-destiny-nix-grpc/tlsKey"
+VAR_NIX_GRPC_STORE_CA_CERT = "clan-destiny-nix-grpc-store-common/tlsCaCert"
+VAR_NIX_GRPC_STORE_CERT = "clan-destiny-nix-grpc-store/tlsCert"
+VAR_NIX_GRPC_STORE_KEY = "clan-destiny-nix-grpc-store/tlsKey"
 
 #: One hundred years. An operator rotates the authorities when necessary,
 #: and an expiry date would stop the CI fleet without warning.
@@ -179,12 +179,12 @@ def rotate_server_cert(
 
 @buildbot.command(
     name="rotate-grpc-ca-cert",
-    help="""Issue the nix-grpc certificate authority.
+    help="""Issue the nix-grpc-store certificate authority.
 
 Do not use this authority for a different purpose. `--client-ca` accepts
 all the certificates that it signs.
 
-The key is ECDSA P-256, because the gRPC TLS stack of nix-grpc-store is
+The key is ECDSA P-256, because the gRPC TLS stack of nix-grpc-store-store is
 tested only with RSA and ECDSA.""",
 )
 @click.option("--common-name", required=True)
@@ -194,7 +194,10 @@ tested only with RSA and ECDSA.""",
 )
 @click.option("--machine", required=True)
 @click.option(
-    "--pass-dir", default=PASS_DIR_GRPC, show_default=True, required=True
+    "--pass-dir",
+    default=PASS_DIR_NIX_GRPC_STORE,
+    show_default=True,
+    required=True,
 )
 @utils.clan.ensure_root_directory
 def rotate_grpc_ca_cert(
@@ -222,7 +225,7 @@ def rotate_grpc_ca_cert(
         size=_ECDSA_SIZE,
         machine=machine,
         pass_dir=pass_dir,
-        var_ca_cert=VAR_GRPC_CA_CERT,
+        var_ca_cert=VAR_NIX_GRPC_STORE_CA_CERT,
         next_command="buildbot rotate-grpc-cert",
     )
 
@@ -236,7 +239,7 @@ authentication, and the builder needs client authentication. The access
 rule of a receiver matches the common name, thus use the name of the
 rule, not the host name.
 
-Sets `clan-destiny-nix-grpc/tlsCert` and `tlsKey` on the machine.""",
+Sets `clan-destiny-nix-grpc-store/tlsCert` and `tlsKey` on the machine.""",
 )
 @click.option("--common-name", required=True)
 @_name_options
@@ -255,7 +258,10 @@ Sets `clan-destiny-nix-grpc/tlsCert` and `tlsKey` on the machine.""",
     ),
 )
 @click.option(
-    "--pass-dir", default=PASS_DIR_GRPC, show_default=True, required=True
+    "--pass-dir",
+    default=PASS_DIR_NIX_GRPC_STORE,
+    show_default=True,
+    required=True,
 )
 @utils.clan.ensure_root_directory
 def rotate_grpc_cert(
@@ -289,10 +295,10 @@ def rotate_grpc_cert(
         size=_ECDSA_SIZE,
         machine=machine,
         pass_dir=pass_dir,
-        var_ca_cert=VAR_GRPC_CA_CERT,
-        var_cert=VAR_GRPC_CERT,
-        var_key=VAR_GRPC_KEY,
-        profile="nix-grpc-peer",
+        var_ca_cert=VAR_NIX_GRPC_STORE_CA_CERT,
+        var_cert=VAR_NIX_GRPC_STORE_CERT,
+        var_key=VAR_NIX_GRPC_STORE_KEY,
+        profile="nix-grpc-store-peer",
         usages=usages,
         chain=False,
     )
