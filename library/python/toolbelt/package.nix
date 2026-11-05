@@ -8,6 +8,7 @@
   buildPythonApplication,
   cfssl,
   click,
+  dobles,
   git,
   installShellFiles,
   openbao,
@@ -17,7 +18,7 @@
   pexpect,
   pillow,
   pymupdf,
-  pytest,
+  pytestCheckHook,
   pyyaml,
   setuptools,
   types-pyyaml,
@@ -52,7 +53,8 @@ buildPythonApplication {
 
   nativeCheckInputs = [
     boto3-stubs
-    pytest
+    dobles
+    pytestCheckHook
     types-pyyaml
   ];
 
