@@ -116,8 +116,10 @@ def ssh_command(
 ) -> list[str]:
     """Make an ssh command line that does not use the ambient configuration.
 
-    `IdentitiesOnly` makes ssh try only `identity`, and not the keys of
-    the agent or of `~/.ssh`. `StrictHostKeyChecking` refuses a host key
+    `-F none` makes ssh read no configuration file, where a `Host` block
+    can change the host name, the port or the proxy, and no option below
+    overrides that. `IdentitiesOnly` makes ssh try only `identity`, and
+    not the keys of the agent or of `~/.ssh`. `StrictHostKeyChecking` refuses a host key
     that is not in `known_hosts`, and `GlobalKnownHostsFile=/dev/null`
     makes `known_hosts` the only file that ssh reads host keys from.
     `BatchMode` makes a refused key fail the command, and not wait at a
@@ -128,6 +130,8 @@ def ssh_command(
     """
     return [
         "ssh",
+        "-F",
+        "none",
         "-o",
         "BatchMode=yes",
         "-o",

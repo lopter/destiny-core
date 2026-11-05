@@ -562,6 +562,17 @@ def test_ssh_command_reads_host_keys_from_known_hosts_only() -> None:
     assert "StrictHostKeyChecking=yes" in argv
 
 
+def test_ssh_command_reads_no_configuration_file() -> None:
+    """A `Host` block of a configuration file can change the host name,
+    the port or the proxy of the connection."""
+    argv = steps_utils.ssh_command(
+        target=SIGNER_HOST,
+        identity=SIGNER_IDENTITY,
+        known_hosts="/run/clan-destiny/known_hosts",
+    )
+    assert argv[:3] == ["ssh", "-F", "none"]
+
+
 def _job(
     machine: str,
     vars: evaluator_protocol.VarsVerdict | None = None,
