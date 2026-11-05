@@ -289,6 +289,197 @@ class TestCopy(harness.StepTestCase):
         self.drain(self.run_step())
 
 
+class TestAddSignatures(harness.StepTestCase):
+    """The deploy agent of the build host does the work and reports it.
+    The step turns the report into a result and its logs."""
+
+    RECEIVER = "nsrv-aaa-receiver.example.invalid"
+    UNIT = f"/nix/store/{'f' * 32}-unit-sshd.service"
+
+    def run_add_signatures(
+        self,
+        *,
+        exit_code: int,
+        stdout: str = "",
+        stderr: str = "",
+        result: int,
+        state_string: str | None = None,
+    ) -> None:
+        self.setup_step(
+            clan_destiny_steps_nix.AddSignatures(
+                machine=OWNED,
+                toplevel=TOPLEVEL,
+                receiver=self.RECEIVER,
+                identity=IDENTITY,
+                known_hosts=KNOWN_HOSTS,
+            )
+        )
+        assert self.build is not None
+        request_id = f"buildbot/{self.build.number}/nix-add-signatures-{OWNED}"
+        self.expect_commands(
+            ExpectShell(
+                workdir="wkdir",
+                command=_locked(
+                    "nix-add-signatures",
+                    [
+                        "clan-destiny-deploy-agent",
+                        "reconcile-signatures",
+                        "--machine",
+                        OWNED,
+                        "--toplevel",
+                        TOPLEVEL,
+                        "--receiver",
+                        self.RECEIVER,
+                        "--identity",
+                        IDENTITY,
+                        "--known-hosts",
+                        KNOWN_HOSTS,
+                        "--request-id",
+                        request_id,
+                    ],
+                ),
+                max_time=settings.current().deploy.add_signatures_max_time_sec,
+            )
+            .stdout(stdout)
+            .stderr(stderr)
+            .exit(exit_code)
+        )
+        self.expect_outcome(result=result, state_string=state_string)
+
+    def report(self, **fields: Any) -> str:
+        defaults: dict[str, Any] = {
+            "machine": OWNED,
+            "entries": 0,
+            "added": 0,
+            "refused": (),
+            "unsigned": (),
+            "request_bytes": 0,
+            "repair": None,
+        }
+        return (
+            deploy_protocol.ReconcileSignaturesReport(
+                **(defaults | fields)
+            ).to_line()
+            + "\n"
+        )
+
+    def repair_log(self) -> "re.Pattern[str]":
+        """Match a `repair` log that gives the whole command."""
+        return re.compile(
+            ".*\n\nOn the build host, as an administrator who can ssh as "
+            f"root to {self.RECEIVER}, run:\n\n"
+            "  clan-destiny buildbot repair-signatures \\\\\n"
+            f"    --receiver {self.RECEIVER} \\\\\n"
+            f"    --toplevel {TOPLEVEL}\n\n"
+            "then rebuild this build\\.\n$",
+            re.DOTALL,
+        )
+
+    def test_nothing_to_repair_is_a_success(self) -> None:
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(entries=1400, request_bytes=330_000),
+            result=results.SUCCESS,
+            state_string="nothing to repair",
+        )
+        self.drain(self.run_step())
+
+    def test_added_signatures_are_a_success(self) -> None:
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(entries=1400, added=46, request_bytes=330_000),
+            result=results.SUCCESS,
+            state_string="added 46 signatures",
+        )
+        self.drain(self.run_step())
+
+    def test_a_refused_signature_is_a_warning(self) -> None:
+        refusal = deploy_protocol.Refusal(
+            path=self.UNIT, key_name="clan-admin-1", reason="does not verify"
+        )
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(entries=1, refused=(refusal,)),
+            result=results.WARNINGS,
+            state_string="nothing added (warnings)",
+        )
+        self.expect_log_file(
+            "refused", f"{self.UNIT} clan-admin-1: does not verify\n"
+        )
+        self.drain(self.run_step())
+        assert "repair" not in self.get_nth_step(0).logs
+
+    def test_a_path_no_copy_vouches_for_is_a_warning(self) -> None:
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(unsigned=(self.UNIT,)),
+            result=results.WARNINGS,
+            state_string="nothing added, 1 paths unsigned (warnings)",
+        )
+        self.expect_log_file(
+            "unsigned", re.compile(f".*\n{self.UNIT}\n$", re.DOTALL)
+        )
+        self.drain(self.run_step())
+        assert "repair" not in self.get_nth_step(0).logs
+
+    def test_added_signatures_and_unsigned_paths_are_a_warning(self) -> None:
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(
+                entries=1400,
+                added=46,
+                unsigned=(self.UNIT,),
+                request_bytes=330_000,
+            ),
+            result=results.WARNINGS,
+            state_string="added 46 signatures, 1 paths unsigned (warnings)",
+        )
+        self.drain(self.run_step())
+
+    def test_a_request_too_long_needs_a_repair(self) -> None:
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(
+                entries=30000,
+                request_bytes=5_000_000,
+                repair=deploy_protocol.RepairReason.REQUEST_TOO_LONG,
+            ),
+            result=results.FAILURE,
+        )
+        self.expect_log_file("repair", self.repair_log())
+        self.drain(self.run_step())
+
+    def test_a_receiver_that_does_not_allow_the_operation_needs_a_repair(
+        self,
+    ) -> None:
+        self.run_add_signatures(
+            exit_code=0,
+            stdout=self.report(
+                entries=1,
+                request_bytes=200,
+                repair=deploy_protocol.RepairReason.AGENT_REFUSED_OPERATION,
+            ),
+            result=results.FAILURE,
+        )
+        self.expect_log_file("repair", self.repair_log())
+        self.drain(self.run_step())
+
+    def test_another_failure_needs_no_repair(self) -> None:
+        self.run_add_signatures(
+            exit_code=1,
+            stderr="Error: could not read the closure\n",
+            result=results.FAILURE,
+        )
+        self.drain(self.run_step())
+        assert "repair" not in self.get_nth_step(0).logs
+
+    def test_an_output_without_a_report_is_a_failure(self) -> None:
+        self.run_add_signatures(
+            exit_code=0, stdout="reading\n", result=results.FAILURE
+        )
+        self.drain(self.run_step())
+
+
 class TestRegisterRoot(harness.StepTestCase):
     """Tests for the request to a receiver to register a GC root."""
 

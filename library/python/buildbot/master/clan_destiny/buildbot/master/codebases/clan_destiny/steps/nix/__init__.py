@@ -4,10 +4,11 @@
 
 """The nix steps that know a machine, a zone or a signing policy."""
 
-from .distribute import Copy, RegisterRoot
+from .distribute import AddSignatures, Copy, RegisterRoot
 from .sign import Sign, signed
 
 __all__ = [
+    "AddSignatures",
     "Copy",
     "RegisterRoot",
     "Sign",

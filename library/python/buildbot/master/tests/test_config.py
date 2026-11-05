@@ -258,7 +258,12 @@ def test_the_evaluation_step_outlasts_the_client() -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["register_root_max_time_sec", "probe_max_time_sec"]
+    "field",
+    [
+        "register_root_max_time_sec",
+        "add_signatures_max_time_sec",
+        "probe_max_time_sec",
+    ],
 )
 def test_an_ssh_step_outlasts_the_ssh_connect_timeout(field: str) -> None:
     """The step time limit must be longer than the connect timeout of ssh.

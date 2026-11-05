@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""The pipeline factory of one machine: build, sign, copy, add a root, and
-trigger the deployment.
+"""The pipeline factory of one machine: build, sign, copy, add the
+signatures of the build host to the copies of the receiver, add a root,
+and trigger the deployment.
 
 A step that makes an input of the next step halts the build when it
 fails. The step that drops the out-links and the vars verdict step
@@ -106,13 +107,24 @@ def initialize(
             doStepIf=clan_destiny_steps_nix.signed,
         )
     )
+    # The receiver is a machine name. ssh connects to the host name that the
+    # `known_hosts` file has for it.
+    receiver = tables.Ownership.target_of(zone.receiver)
+    build.addStep(
+        clan_destiny_steps_nix.AddSignatures(
+            machine=machine,
+            toplevel=toplevel,
+            receiver=receiver,
+            identity=str(_codebase().deploy.worker.identity_path),
+            known_hosts=str(_codebase().deploy.worker.known_hosts_path),
+            doStepIf=clan_destiny_steps_nix.signed,
+        )
+    )
     build.addStep(
         clan_destiny_steps_nix.RegisterRoot(
             machine=machine,
             toplevel=toplevel,
-            # The receiver is a machine name. ssh connects to the host name
-            # that the `known_hosts` file has for it.
-            receiver=tables.Ownership.target_of(zone.receiver),
+            receiver=receiver,
             identity=str(_codebase().deploy.worker.identity_path),
             known_hosts=str(_codebase().deploy.worker.known_hosts_path),
             doStepIf=clan_destiny_steps_nix.signed,

@@ -113,6 +113,13 @@ class Deploy(BaseModel):
     register_root_max_time_sec: int = pydantic.Field(
         default=300, gt=SSH_CONNECT_TIMEOUT_SEC
     )
+    #: The deadline of the step that adds the signatures of the build host
+    #: to the copies of a zone receiver. It covers the two path info reads
+    #: and the ssh request. It must be longer than the ssh connect
+    #: timeout.
+    add_signatures_max_time_sec: int = pydantic.Field(
+        default=300, gt=SSH_CONNECT_TIMEOUT_SEC
+    )
     #: The deadline of the probe of a target. The agent answers a ping
     #: at once. It must be longer than the ssh connect timeout, so that an
     #: offline target gives the connect error of ssh.

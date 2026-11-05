@@ -159,6 +159,7 @@ def test_every_step_that_feeds_the_next_one_halts() -> None:
         "Build",
         "Sign",
         "Copy",
+        "AddSignatures",
         "RegisterRoot",
         "VarsVerdict",
     ]
@@ -228,6 +229,7 @@ def test_every_shell_step_on_the_build_host_holds_the_sleep_lock() -> None:
         "Build",
         "Sign",
         "Copy",
+        "AddSignatures",
         "RegisterRoot",
         "DropOutLinks",
     ]
@@ -250,6 +252,24 @@ def test_the_root_is_registered_on_the_ssh_target_of_the_receiver() -> None:
         if step.step_class.__name__ == "RegisterRoot"
     ]
     assert register.kwargs["receiver"] == "nsrv-aaa-receiver.example.invalid"
+
+
+def test_the_signatures_are_added_before_the_root_and_after_the_copy() -> None:
+    """`AddSignatures` runs between `Copy` and `RegisterRoot`, on the same
+    condition, against the receiver of the zone."""
+    steps = _pipeline()
+    names = [step.step_class.__name__ for step in steps]
+    index = names.index("AddSignatures")
+    assert names[index - 1 : index + 2] == [
+        "Copy",
+        "AddSignatures",
+        "RegisterRoot",
+    ]
+    copy, add, register = steps[index - 1 : index + 2]
+    assert add.kwargs["doStepIf"] is copy.kwargs["doStepIf"]
+    assert add.kwargs["doStepIf"] is register.kwargs["doStepIf"]
+    assert add.kwargs["receiver"] == register.kwargs["receiver"]
+    assert add.kwargs["identity"] == register.kwargs["identity"]
 
 
 def test_a_receiver_outside_the_machine_table_is_refused(
