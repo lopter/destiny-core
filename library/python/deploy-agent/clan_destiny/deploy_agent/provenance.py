@@ -262,6 +262,7 @@ def _verify_paths(
         "nix",
         "store",
         "verify",
+        "--quiet",  # output failing paths only
         "--sigs-needed",
         "1",
         "--option",

@@ -276,6 +276,7 @@ def test_verify(
         assert _option(argv, "secret-key-files") is not None
         assert _option(argv, "secret-key-files") == ""
         assert _option(argv, "sigs-needed") == "1"
+        assert "--quiet" in argv
 
 
 @pytest.fixture
