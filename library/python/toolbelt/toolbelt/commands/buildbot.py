@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Issue the certificate authorities and the certificates of the CI fleet.
+"""Issue the certificate authorities and the certificates of the CI fleet,
+and repair the signatures of a zone receiver by hand.
 
 The buildbot authority (Ed25519) signs the certificate of the worker
 listener of the master. The nix-grpc-store authority (ECDSA P-256) signs the
@@ -11,7 +12,11 @@ for a different purpose: `--client-ca` of nix-grpc-store-daemon accepts all the
 certificates that it signs.
 """
 
+import json
 import logging
+import subprocess
+import sys
+from pathlib import Path
 
 import click
 
@@ -36,12 +41,26 @@ VAR_NIX_GRPC_STORE_KEY = "clan-destiny-nix-grpc-store/tlsKey"
 #: and an expiry date would stop the CI fleet without warning.
 DEFAULT_EXPIRY = f"{24 * 365 * 100}h"
 
+#: The policy of the deploy agent, which clan-destiny installs on each host
+#: that runs the agent. Its integrity keys decide which signatures count.
+DEFAULT_DEPLOY_AGENT_POLICY = Path("/etc/clan-destiny/deploy-agent.json")
+
+#: The binary cache that carries the copies of this host to a receiver,
+#: in the home directory on each side.
+REPAIR_CACHE_NAME = "clan-destiny-repair"
+
+#: The ssh connections of `copy-sigs` to the receiver. With one, each path
+#: takes two round trips in turn, which is minutes across zones.
+REPAIR_SSH_CONNECTIONS = 16
+
 _ALGO_ED25519 = "ed25519"
 _ALGO_ECDSA = "ecdsa"
 _ECDSA_SIZE = 256
 
 
-@click.group(help="Certificates for the continuous integration fleet")
+@click.group(
+    help="Certificates and repairs for the continuous integration fleet"
+)
 def buildbot() -> None:
     pass
 
@@ -304,6 +323,85 @@ def rotate_grpc_cert(
     )
 
 
+@buildbot.command(
+    name="repair-signatures",
+    help="""Add the signatures of this store to the copies of a receiver.
+
+A receiver keeps its own copy of a path that it already had before the
+copy, possibly without a signature, and refuses the closures that contain
+it. Run this on the build host, as an administrator who can ssh as root to
+the receiver, when a pipeline wrote a `repair` log. Then rebuild the
+build.
+
+The command goes through root on the receiver, not through the deploy
+agent. Only a signature by a key of the integrity set of the deploy agent
+policy counts. A path that keeps no such signature has a copy on the
+receiver that differs from the copy of this host: the command then prints
+how to replace it.""",
+)
+@click.option(
+    "--receiver",
+    required=True,
+    help="The ssh host name of the receiver, as root logs in to it.",
+)
+@click.option(
+    "--toplevel",
+    required=True,
+    help="The system closure that the receiver refuses.",
+)
+@click.option(
+    "--policy",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=DEFAULT_DEPLOY_AGENT_POLICY,
+    show_default=True,
+    help="The deploy agent policy of this host, for its integrity keys.",
+)
+def repair_signatures(receiver: str, toplevel: str, policy: Path) -> None:
+    key_names = _integrity_key_names(policy)
+    unsigned = _unsigned_paths(
+        receiver=receiver, toplevel=toplevel, key_names=key_names
+    )
+    if not unsigned:
+        logging.info(
+            "Nothing to repair: each input-addressed path of the closure has "
+            f"a signature by an integrity key on {receiver}"
+        )
+        return
+    logging.info(
+        f"Copying the signatures of {len(unsigned)} paths to {receiver}"
+    )
+    copy_sigs = subprocess.run(
+        [
+            "nix",
+            "store",
+            "copy-sigs",
+            "--store",
+            f"ssh-ng://root@{receiver}"
+            f"?max-connections={REPAIR_SSH_CONNECTIONS}",
+            "--substituter",
+            "daemon",
+            "--stdin",
+        ],
+        input="".join(f"{path}\n" for path in unsigned),
+        encoding="utf-8",
+        check=False,
+    )
+    if copy_sigs.returncode != 0:
+        raise click.ClickException(
+            f"nix store copy-sigs failed with status {copy_sigs.returncode}; "
+            "its error is above"
+        )
+    remaining = _unsigned_paths(
+        receiver=receiver, toplevel=toplevel, key_names=key_names
+    )
+    if remaining:
+        for path in remaining:
+            logging.error(f"No integrity signature on {receiver}: {path}")
+        logging.error(_replace_instructions(receiver, remaining))
+        sys.exit(1)
+    logging.info(f"Done; rebuild the build that refused {toplevel}")
+
+
 def _rotate_ca(
     *,
     common_name: str,
@@ -389,3 +487,101 @@ def _names(
         "OU": organizational_unit,
         "ST": state,
     }
+
+
+def _integrity_key_names(policy: Path) -> frozenset[str]:
+    """Return the names of the integrity keys of a deploy agent policy.
+
+    Raises:
+        click.ClickException: The policy is not valid JSON, or it has no
+            integrity keys.
+    """
+    try:
+        keys = json.loads(policy.read_text()).get("integrityKeys")
+    except (OSError, ValueError, AttributeError) as ex:
+        raise click.ClickException(
+            f"{policy} is not a deploy agent policy: {ex}"
+        ) from ex
+    if not isinstance(keys, list) or not keys:
+        raise click.ClickException(
+            f"{policy} has no integrityKeys, so no signature would count"
+        )
+    return frozenset(str(key).partition(":")[0] for key in keys)
+
+
+def _unsigned_paths(
+    *, receiver: str, toplevel: str, key_names: frozenset[str]
+) -> list[str]:
+    """Return the input-addressed paths that have no signature by a key of
+    `key_names` on the receiver.
+
+    A content-addressed path needs no signature. nix runs on the receiver:
+    through a store or a cache across zones, it asks for each path in
+    turn, and a closure takes minutes.
+
+    Raises:
+        click.ClickException: ssh or nix could not read the closure.
+    """
+    proc = subprocess.run(
+        [
+            "ssh",
+            f"root@{receiver}",
+            "nix",
+            "path-info",
+            "--json-format",
+            "1",
+            "--json",
+            "--recursive",
+            toplevel,
+        ],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise click.ClickException(
+            f"could not read the closure of {toplevel} on {receiver}: "
+            f"{proc.stderr.strip()}"
+        )
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as ex:
+        raise click.ClickException(
+            f"nix path-info did not return JSON for {toplevel}: {ex}"
+        ) from ex
+    return sorted(
+        path
+        for path, info in payload.items()
+        if isinstance(info, dict)
+        and info.get("ca") is None
+        and not any(
+            str(sig).partition(":")[0] in key_names
+            for sig in info.get("signatures") or ()
+        )
+    )
+
+
+def _replace_instructions(receiver: str, paths: list[str]) -> str:
+    """Return the commands that replace the copies of the receiver.
+
+    `nix store repair` builds the path again when the substitution fails
+    and the deriver of the path is valid. `max-jobs 0` without a builder
+    makes that build fail.
+    """
+    local_cache = Path.home() / REPAIR_CACHE_NAME
+    remote_cache = f"/root/{REPAIR_CACHE_NAME}"
+    joined = " ".join(paths)
+    return (
+        f"{len(paths)} paths still have no integrity signature. The copy on "
+        f"{receiver} differs from the copy of this host, or the copy of "
+        "this host has no such signature either. To replace the copies of "
+        "the receiver with the copies of this host, run:\n\n"
+        f"  nix copy --to 'file://{local_cache}?compression=zstd' {joined}\n"
+        f"  scp -r {local_cache} root@{receiver}:\n"
+        f'  ssh root@{receiver} "nix store repair '
+        f"--option substituters file://{remote_cache} "
+        f"--option max-jobs 0 --option builders '' {joined}\"\n\n"
+        "Then run this command again. If `nix store repair` cannot "
+        "substitute a path, the copy of this host has no integrity "
+        "signature either: the signer did not sign this closure"
+    )
