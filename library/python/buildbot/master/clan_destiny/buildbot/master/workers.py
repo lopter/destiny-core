@@ -62,7 +62,6 @@ def initialize() -> list[base.AbstractWorker]:
             mac=latent.wake_on_lan.mac,
             interface=latent.wake_on_lan.interface,
             start_timeout=WOL_START_TIMEOUT_SEC,
-            build_wait_timeout=WOL_BUILD_WAIT_TIMEOUT_SEC,
         ),
         local.LocalWorker(local_worker()),
     ]
@@ -80,6 +79,9 @@ def protocols() -> dict[str, dict[str, str]]:
 
 class WolLatentWorker(latent.AbstractLatentWorker):
     """A latent worker on a host that Wake-on-LAN wakes.
+
+    The worker can connect at any time, not only after a magic packet, so
+    `build_wait_timeout` is always `WOL_BUILD_WAIT_TIMEOUT_SEC`.
 
     Args:
         name: The name of the worker.
@@ -106,6 +108,7 @@ class WolLatentWorker(latent.AbstractLatentWorker):
         self.interface = interface_name(interface)
         self.start_timeout = start_timeout
         self._packet = magic_packet(mac)
+        kwargs["build_wait_timeout"] = WOL_BUILD_WAIT_TIMEOUT_SEC
         super().__init__(name, password, **kwargs)
 
     def substantiate(
@@ -115,7 +118,8 @@ class WolLatentWorker(latent.AbstractLatentWorker):
     ) -> defer.Deferred[bool]:
         """Substantiate the worker, and check an idle connection first.
 
-        buildbot uses a connected worker again without a wake. If the host
+        buildbot uses a connected worker again without a wake, also a
+        worker that connected when no build asked for it. If the host
         suspended and kept the connection, the buildbot ping before the
         build waits with no deadline. Thus, an idle worker must answer
         in `WOL_LIVENESS_TIMEOUT_SEC`, or the master drops the connection
@@ -123,7 +127,8 @@ class WolLatentWorker(latent.AbstractLatentWorker):
         disconnection stops its builds.
         """
         if (
-            self.state == latent.States.SUBSTANTIATED
+            self.state
+            in (latent.States.SUBSTANTIATED, latent.States.NOT_SUBSTANTIATED)
             and self.conn is not None
             and not self.building - {wfb}
         ):

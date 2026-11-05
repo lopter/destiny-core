@@ -39,7 +39,9 @@ WOL_RESEND_INTERVAL_SEC = 10.0
 #: sleep lock.
 WOL_LIVENESS_TIMEOUT_SEC = 10
 
-#: The time that a worker stays connected after its last build. Hold the
-#: sleep lock in each step, not in the worker unit, which runs for all of
-#: this time.
-WOL_BUILD_WAIT_TIMEOUT_SEC = 1800
+#: Negative: the master never disconnects an idle worker, and accepts a
+#: worker that connects when no build asks for it. The build host is awake
+#: most of the time, and its worker connects at each boot and resume. With
+#: a value of zero or more, buildbot refuses that connection, and the worker
+#: exits.
+WOL_BUILD_WAIT_TIMEOUT_SEC = -1

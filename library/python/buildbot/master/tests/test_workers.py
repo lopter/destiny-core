@@ -12,7 +12,7 @@ that did not wake.
 
 import socket
 import types
-from typing import Any, Self, cast
+from typing import Any, NamedTuple, Self, cast
 
 import dobles  # type: ignore[import-untyped]
 import pytest
@@ -176,6 +176,23 @@ def test_a_host_that_never_attaches_is_a_terminal_failure(
     assert reason.check(interfaces.LatentWorkerCannotSubstantiate)
 
 
+def test_a_worker_that_connects_when_no_build_asks_is_accepted() -> None:
+    """The build host is awake most of the time, so its worker connects at
+    each boot and resume, before a build asks for it.
+
+    A refusal disconnects the worker, and the worker then exits.
+    """
+    worker = _worker()
+    # `reconfigService` reads the arguments of the constructor.
+    worker.build_wait_timeout = worker._config_kwargs["build_wait_timeout"]
+    dobles.expect(worker)._disconnect.never()
+    dobles.allow(worker).insubstantiate.and_return(defer.succeed(None))
+
+    outcome: list[object] = []
+    worker.attached(cast(Any, object())).addBoth(outcome.append)
+    assert outcome == [None]
+
+
 class _FakeConnection:
     def __init__(self, reply: defer.Deferred[None]) -> None:
         self._reply = reply
@@ -210,23 +227,46 @@ def test_an_attached_worker_that_does_not_answer_is_given_up_on() -> None:
     assert outcome == [False]
 
 
+class _LivenessCase(NamedTuple):
+    state: latent.States
+    others: bool
+    asked: bool
+
+
+_LIVENESS_CASES: dict[str, _LivenessCase] = {
+    "idle-worker-is-asked": _LivenessCase(
+        state=latent.States.SUBSTANTIATED, others=False, asked=True
+    ),
+    "busy-worker-is-not-asked": _LivenessCase(
+        state=latent.States.SUBSTANTIATED, others=True, asked=False
+    ),
+    "worker-that-connected-unasked-is-asked": _LivenessCase(
+        state=latent.States.NOT_SUBSTANTIATED, others=False, asked=True
+    ),
+}
+
+
 @pytest.mark.parametrize(
-    ("others", "asked"),
-    [(False, True), (True, False)],
-    ids=["idle-worker-is-asked", "busy-worker-is-not-asked"],
+    ("state", "others", "asked"),
+    tuple(_LIVENESS_CASES.values()),
+    ids=tuple(_LIVENESS_CASES),
 )
 def test_only_an_idle_attached_worker_is_asked_to_answer(
-    monkeypatch: pytest.MonkeyPatch, others: bool, asked: bool
+    monkeypatch: pytest.MonkeyPatch,
+    state: latent.States,
+    others: bool,
+    asked: bool,
 ) -> None:
     """Only an idle worker gets a ping, because a busy worker can be slow.
 
     A drop of its connection kills the running build. The build that
-    asks now counts as busy, so only other builds count.
+    asks now counts as busy, so only other builds count. A worker that
+    connected when no build asked for it is reused without a wake too.
     """
     worker = _worker()
     this = object()
     running = {this, object()} if others else {this}
-    worker.state = latent.States.SUBSTANTIATED
+    worker.state = state
     worker.conn = cast(Any, object())
     monkeypatch.setattr(
         workers.WolLatentWorker, "building", property(lambda _: running)
