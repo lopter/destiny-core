@@ -63,9 +63,7 @@ class Copy(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
 
     @defer.inlineCallbacks
     def run(self) -> Generator[defer.Deferred[Any], Any, int]:
-        # The client plugin does not register `grpc://` when the
-        # libnixstore soversion does not match, and nix then reports an
-        # unknown store scheme. The probe gives a clear error.
+        # Fail before the copy starts when the receiver does not answer.
         probe = yield self.makeRemoteShellCommand(
             command=["nix", "store", "info", "--store", self.store]
         )
@@ -73,9 +71,8 @@ class Copy(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         if probe.didFail():
             yield self.addCompleteLog(
                 "probe",
-                f"{self.store} is unavailable. The nix-grpc-store client "
-                "plugin and nix.package must match on this host and on the "
-                "receiver.",
+                f"{self.store} is unavailable: nix store info failed. The "
+                "error of nix is in the stdio log of this step.",
             )
             return results.FAILURE
         cmd = yield self.makeRemoteShellCommand(

@@ -49,7 +49,7 @@ class Zone(BaseModel):
     #: This is a machine name, not an ssh host name. Use
     #: `Ownership.target_of` to connect to it.
     receiver: str
-    #: The `grpc://host:port` store URI that the copy writes to.
+    #: The `grpc://host:port?ca-cert=…` store URI that the copy writes to.
     store: str
 
 
