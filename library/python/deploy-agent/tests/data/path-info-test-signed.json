@@ -1,0 +1,18 @@
+{
+  "/nix/store/z8xc608nkbygys7ynwwkbzxxd31qxhfi-unit-script-nginx-pre-start": {
+    "ca": null,
+    "narHash": "sha256-nUkb5frHHgTMCD7wGLHk41XNkd9gdUYn6rtmSIPt62U=",
+    "narSize": 696,
+    "references": [
+      "/nix/store/cv26lajr20gqq23zdpjzs54z8gf5pvyi-nginx-1.31.8",
+      "/nix/store/nnm9gdr70ihc6zc9298mzz8jpcgaciql-bash-5.3p20",
+      "/nix/store/xr0arxghwxs581d3nak43r7a0ka111j9-nginx.conf"
+    ],
+    "signatures": [
+      "test-1:t69Scm+4qqqs5eRDg0xHDPLCln/SuU+QDIctCRYt7lo1Wv8m40lxQst2F5MN55IdDn1mL3QFOD/tbrvxBdUjDQ=="
+    ],
+    "storeDir": "/nix/store",
+    "ultimate": false,
+    "version": 1
+  }
+}

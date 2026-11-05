@@ -75,3 +75,56 @@ def test_a_request_field_the_agent_does_not_know_is_refused() -> None:
     ).encode()
     with pytest.raises(protocol.DecodeError):
         protocol.decode_request(line)
+
+
+def _add_signatures_line(entries: int) -> bytes:
+    signatures = {
+        f"/nix/store/{i:032d}-unit-{i}.service": ["clan-admin-1:" + "A" * 86]
+        for i in range(entries)
+    }
+    return json.dumps(
+        {
+            "v": 1,
+            "op": "add-signatures",
+            "machine": "nsrv-aaa-shared",
+            "toplevel": TOPLEVEL,
+            "signatures": signatures,
+            "request_id": "tests/add-signatures",
+        }
+    ).encode()
+
+
+def test_a_request_just_under_the_bound_is_read() -> None:
+    line = _add_signatures_line(24400)
+    assert len(line) <= protocol.MAX_REQUEST_BYTES
+
+    request = protocol.decode_request(line)
+
+    assert isinstance(request, protocol.AddSignaturesRequest)
+
+
+def test_a_request_over_the_bound_is_refused() -> None:
+    line = _add_signatures_line(24600)
+    assert len(line) > protocol.MAX_REQUEST_BYTES
+
+    with pytest.raises(protocol.DecodeError, match="longer than 4194304"):
+        protocol.decode_request(line)
+
+
+def test_a_report_is_found_after_the_agent_reply() -> None:
+    reply = protocol.AddSignaturesResult(
+        machine="nsrv-aaa-shared", added=1, refused=(), unsigned=()
+    ).to_line()
+    report = protocol.ReconcileSignaturesReport(
+        machine="nsrv-aaa-shared",
+        entries=1,
+        added=1,
+        refused=(),
+        unsigned=(),
+        request_bytes=200,
+        repair=None,
+    )
+
+    found = protocol.find_report(f"{reply}\n{report.to_line()}\n")
+
+    assert found == report

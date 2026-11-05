@@ -10,4 +10,9 @@ from clan_destiny.deploy_agent import main
 
 
 def test_the_commands_keep_the_names_the_nix_side_spells() -> None:
-    assert sorted(main.commands) == ["serve", "validate-config", "verify"]
+    assert sorted(main.commands) == [
+        "reconcile-signatures",
+        "serve",
+        "validate-config",
+        "verify",
+    ]

@@ -11,7 +11,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import dobles  # type: ignore[import-untyped]
 import pytest
@@ -23,6 +23,7 @@ from clan_destiny.deploy_agent import (
     gcroots,
     protocol,
     provenance,
+    signatures,
 )
 
 from . import fixtures
@@ -39,7 +40,11 @@ HASH = "0" * 32
 
 #: The operations that the builder key and the master key allow.
 BUILDER_KEY = frozenset(
-    {protocol.Operation.PING, protocol.Operation.REGISTER_ROOT}
+    {
+        protocol.Operation.PING,
+        protocol.Operation.REGISTER_ROOT,
+        protocol.Operation.ADD_SIGNATURES,
+    }
 )
 MASTER_KEY = frozenset({protocol.Operation.PING, protocol.Operation.DEPLOY})
 
@@ -312,3 +317,139 @@ def test_a_deployment_waits_for_an_earlier_unit_to_finish(
     captured = capsys.readouterr()
     assert "waiting up to 60s for clan-destiny-deploy-" in captured.err
     assert _sentinel(captured.out)["generation"] == 43
+
+
+UNIT = f"/nix/store/{'2' * 32}-unit-sshd.service"
+ADMIN_SIG = "clan-admin-1:" + "A" * 86 + "=="
+
+
+def _path_info(path: str, *, ca: bool = False) -> signatures.PathInfo:
+    return signatures.PathInfo(
+        path=path,
+        nar_hash="sha256-" + "A" * 43 + "=",
+        nar_size=1,
+        references=(),
+        signatures=(),
+        content_addressed=ca,
+    )
+
+
+def _add_signatures_request(machine: str, toplevel: str) -> bytes:
+    return _line(
+        {
+            "v": 1,
+            "op": "add-signatures",
+            "machine": machine,
+            "toplevel": toplevel,
+            "signatures": {UNIT: [ADMIN_SIG]},
+            "request_id": f"tests/add-signatures-{machine}",
+        }
+    )
+
+
+def test_add_signatures_adds_what_verifies_and_reports_the_rest(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent adds the accepted signatures, and reports the refused
+    ones without failing the request."""
+    toplevel = _toplevel(OTHER_MACHINE)
+    closure = {toplevel: _path_info(toplevel), UNIT: _path_info(UNIT)}
+    _on_stdin(_add_signatures_request(OTHER_MACHINE, toplevel))
+    dobles.expect(signatures).read_closure.with_args(toplevel).and_return(
+        closure
+    ).once()
+    dobles.allow(signatures).check.and_return("does not verify")
+    dobles.expect(signatures).add.with_args(closure, {}).and_return(0).once()
+
+    dispatch.handle(cfg, BUILDER_KEY)
+
+    result = _sentinel(capsys.readouterr().out)
+    assert result == {
+        "machine": OTHER_MACHINE,
+        "op": "add-signatures",
+        "added": 0,
+        "refused": [
+            {
+                "path": UNIT,
+                "key_name": "clan-admin-1",
+                "reason": "does not verify",
+            }
+        ],
+        # The request has no entry for the toplevel.
+        "unsigned": [toplevel],
+    }
+
+
+def test_the_masters_key_cannot_add_signatures(
+    cfg: config.Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _on_stdin(_add_signatures_request(MACHINE, _toplevel(MACHINE)))
+    dobles.expect(signatures).read_closure.never()
+    dobles.expect(signatures).add.never()
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, MASTER_KEY)
+
+    assert "add-signatures is not an operation this key may ask for" in (
+        capsys.readouterr().err
+    )
+
+
+class _RefusedWhole(NamedTuple):
+    machine: str
+    toplevel: str
+    closure: dict[str, signatures.PathInfo] | None
+    error: str
+
+
+_REFUSED_WHOLE: dict[str, _RefusedWhole] = {
+    "machine-outside-the-zone": _RefusedWhole(
+        machine="nsrv-bbb-owned",
+        toplevel=_toplevel("nsrv-bbb-owned"),
+        closure=None,
+        error="is not a machine of this host's zone",
+    ),
+    "toplevel-of-another-machine": _RefusedWhole(
+        machine=OTHER_MACHINE,
+        toplevel=_toplevel(MACHINE),
+        closure=None,
+        error="is not a system closure for",
+    ),
+    "content-addressed-toplevel": _RefusedWhole(
+        machine=OTHER_MACHINE,
+        toplevel=_toplevel(OTHER_MACHINE),
+        closure={
+            _toplevel(OTHER_MACHINE): _path_info(
+                _toplevel(OTHER_MACHINE), ca=True
+            )
+        },
+        error="is content addressed",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "machine, toplevel, closure, error",
+    tuple(_REFUSED_WHOLE.values()),
+    ids=tuple(_REFUSED_WHOLE),
+)
+def test_add_signatures_refuses_a_request_whole(
+    cfg: config.Config,
+    capsys: pytest.CaptureFixture[str],
+    machine: str,
+    toplevel: str,
+    closure: dict[str, signatures.PathInfo] | None,
+    error: str,
+) -> None:
+    _on_stdin(_add_signatures_request(machine, toplevel))
+    read = dobles.expect(signatures).read_closure
+    if closure is None:
+        read.never()
+    else:
+        read.and_return(closure).once()
+    dobles.expect(signatures).add.never()
+
+    with pytest.raises(SystemExit):
+        dispatch.handle(cfg, BUILDER_KEY)
+
+    assert error in capsys.readouterr().err

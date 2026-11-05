@@ -13,7 +13,7 @@ import sys
 from collections.abc import Sequence
 from typing import NoReturn
 
-from . import activate, config, gcroots, protocol, provenance
+from . import activate, config, gcroots, protocol, provenance, signatures
 
 
 def handle(cfg: config.Config, allowed: frozenset[protocol.Operation]) -> None:
@@ -55,6 +55,8 @@ def handle(cfg: config.Config, allowed: frozenset[protocol.Operation]) -> None:
             _deploy(cfg, request)
         case protocol.RegisterRootRequest():
             _register_root(cfg, request)
+        case protocol.AddSignaturesRequest():
+            _add_signatures(cfg, request)
         case _:
             # A new operation fails here until it has a case.
             _fail(
@@ -144,6 +146,50 @@ def _register_root(
             root=generation,
             signer=",".join(sorted(signers)),
             signer_policy=_policy_of(accepted_keys, signers),
+        )
+    )
+
+
+def _add_signatures(
+    cfg: config.Config, request: protocol.AddSignaturesRequest
+) -> None:
+    sys.stderr.write(
+        f"clan-destiny-deploy[{request.request_id}]: add-signatures "
+        f"{request.toplevel}, {len(request.signatures)} paths\n"
+    )
+    try:
+        # The key set is not used: the verb checks no policy signature.
+        # The lookup refuses a machine outside the zone.
+        provenance.accepted_keys_for(cfg, request.machine)
+        # Only the name. `etc/hostname` is a file of the closure, and no
+        # signature of the closure was checked yet.
+        provenance.check_name(request.machine, request.toplevel)
+    except provenance.VerificationError as ex:
+        _fail(f"Authorization failed: {ex}")
+    try:
+        closure = signatures.read_closure(request.toplevel)
+    except signatures.SignatureError as ex:
+        _fail(str(ex))
+    if closure[request.toplevel].content_addressed:
+        _fail(
+            f"Authorization failed: {request.toplevel} is content "
+            "addressed, so it cannot be a system closure"
+        )
+    checked = signatures.check_entries(
+        closure,
+        request.signatures,
+        keys=signatures.public_keys(cfg.integrity_public_keys()),
+    )
+    try:
+        added = signatures.add(closure, checked.accepted)
+    except signatures.SignatureError as ex:
+        _fail(str(ex))
+    _emit(
+        protocol.AddSignaturesResult(
+            machine=request.machine,
+            added=added,
+            refused=checked.refused,
+            unsigned=checked.unsigned,
         )
     )
 

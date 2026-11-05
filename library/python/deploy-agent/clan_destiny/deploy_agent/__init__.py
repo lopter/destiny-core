@@ -40,6 +40,7 @@ def main(ctx: click.Context, config_path: Path) -> None:
         ) from ex
 
 
+main.add_command(commands.reconcile_signatures)
 main.add_command(commands.serve)
 main.add_command(commands.validate_config)
 main.add_command(commands.verify)

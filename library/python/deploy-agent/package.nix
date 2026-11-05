@@ -7,12 +7,14 @@
 # orchestrator.
 #
 # The agent runs `nix`, `nix-env`, `nix-store`, `systemd-run`, `systemctl`
-# and `journalctl` from its PATH. The NixOS module can override `nix` with
-# the `config.nix.package` of the host.
+# and `journalctl` from its PATH, and `ssh` for `reconcile-signatures` on
+# the build host. The NixOS module can override `nix` with the
+# `config.nix.package` of the host.
 {
   lib,
   makeWrapper,
   nix,
+  openssh,
   python3Packages,
   systemd,
   writeTextFile,
@@ -21,6 +23,7 @@ let
   # `nix-env` and `nix-store` ship in the same package as `nix`.
   runtimeTools = [
     nix
+    openssh
     systemd
   ];
 in
@@ -38,6 +41,7 @@ python3Packages.buildPythonPackage (finalAttrs: {
 
   dependencies = with python3Packages; [
     click
+    cryptography
     pydantic
   ];
 

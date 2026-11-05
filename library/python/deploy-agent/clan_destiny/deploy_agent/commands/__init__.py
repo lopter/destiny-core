@@ -8,11 +8,13 @@ Do not move the commands into the package root. There, a command can
 hide a submodule with the same name.
 """
 
+from .reconcile_signatures import reconcile_signatures
 from .serve import serve
 from .validate_config import validate_config
 from .verify import verify
 
 __all__ = (
+    "reconcile_signatures",
     "serve",
     "validate_config",
     "verify",
