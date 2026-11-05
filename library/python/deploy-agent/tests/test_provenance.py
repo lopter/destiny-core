@@ -277,6 +277,10 @@ def test_verify(
         assert _option(argv, "secret-key-files") == ""
         assert _option(argv, "sigs-needed") == "1"
         assert "--quiet" in argv
+        # A narinfo that the cache served before a signature was added
+        # must not count.
+        assert _option(argv, "narinfo-cache-positive-ttl") == "0"
+        assert _option(argv, "narinfo-cache-negative-ttl") == "0"
 
 
 @pytest.fixture

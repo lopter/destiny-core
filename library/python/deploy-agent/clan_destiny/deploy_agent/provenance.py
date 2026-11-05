@@ -255,6 +255,10 @@ def _verify_paths(
     `--substituter`. It ignores `--option substituters` there. See
     `CmdVerify` in nix `src/nix/verify.cc`.
 
+    nix keeps a narinfo of a cache for 30 days, and a miss for one hour.
+    The two cache options make nix ask the cache again, thus a signature
+    that `add-signatures` added to the copy of the cache counts at once.
+
     Returns:
         None if the check passed, or else the error from nix.
     """
@@ -271,6 +275,12 @@ def _verify_paths(
         "--option",
         "secret-key-files",
         "",
+        "--option",
+        "narinfo-cache-positive-ttl",
+        "0",
+        "--option",
+        "narinfo-cache-negative-ttl",
+        "0",
     ]
     if recursive:
         argv.append("--recursive")
