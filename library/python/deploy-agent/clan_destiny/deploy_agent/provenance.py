@@ -228,7 +228,7 @@ def check_closure_integrity(cfg: config.Config, toplevel: str) -> None:
     if detail is not None:
         raise VerificationError(
             f"the closure of {toplevel} contains paths that do not verify "
-            f"against any key accepted for it: {detail}"
+            f"against any integrity key: {detail}"
         )
 
 
