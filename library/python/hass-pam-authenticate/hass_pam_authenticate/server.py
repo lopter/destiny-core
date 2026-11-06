@@ -5,49 +5,20 @@
 import click
 import functools
 import logging
-from hass_pam_authenticate.types import AuthenticateResponse
 import pam
 import pwd
+import socketserver
 import time
 
-from typing import Iterable
-from xmlrpc.server import (
-    SimpleXMLRPCDispatcher,
-    SimpleXMLRPCRequestHandler,
-)
+from collections.abc import Callable
 
-import clan_destiny.common.systemd
+from clan_destiny.common import netstrings, systemd
 
-from .types import AuthenticateResponse
+from . import types
 
 logger = logging.getLogger("server")
 
-
-class UnixStreamXMLRPCRequestHandler(SimpleXMLRPCRequestHandler):
-    disable_nagle_algorithm = False  # Non-applicable to Unix sockets.
-
-    def address_string(self):
-        return self.client_address
-
-
-class UnixStreamXMLRPCServer(
-    clan_destiny.common.systemd.UnixStreamServer, SimpleXMLRPCDispatcher
-):
-    def __init__(
-        self,
-        socket_name: str,
-        log_requests: bool = True,
-        allow_none: bool = True,
-        encoding: str | None = None,
-        use_builtin_types: bool = True,
-    ) -> None:
-        self.logRequests = log_requests
-        SimpleXMLRPCDispatcher.__init__(self, allow_none, encoding, use_builtin_types)
-        clan_destiny.common.systemd.UnixStreamServer.__init__(
-            self,
-            socket_name,
-            UnixStreamXMLRPCRequestHandler,
-        )
+PAM_SERVICE = "hass-pam-authenticate"
 
 
 @click.command()
@@ -57,19 +28,53 @@ class UnixStreamXMLRPCServer(
     multiple=True,
 )
 @click.pass_context
-def server(ctx: click.Context, remote_user: list[str]) -> None:
-    server = UnixStreamXMLRPCServer(ctx.obj.socket_name)
-    server.register_introspection_functions()
-    wrapper = functools.partial(authenticate, remote_user)
-    server.register_function(functools.update_wrapper(wrapper, authenticate))
-    server.serve_forever()
+def server(ctx: click.Context, remote_user: tuple[str, ...]) -> None:
+    class BoundHandler(Handler):
+        remote_users = frozenset(remote_user)
+
+    server = systemd.UnixStreamServer(ctx.obj.socket_name, BoundHandler)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
-def rate_limit(fn):
-    call_times = []
+class Handler(socketserver.StreamRequestHandler):
+    """Answer one authenticate request on one connection."""
+
+    # The server serves one connection at a time, thus a silent peer
+    # blocks the other ones until this timeout.
+    timeout = 10.0
+
+    remote_users: frozenset[str]
+
+    def handle(self) -> None:
+        try:
+            # Do not use `self.rfile`. It is buffered, thus it can keep
+            # bytes that the session must see.
+            frame = types.Session(self.connection.recv).read_one()
+        except (netstrings.errors.Error, TimeoutError) as ex:
+            logger.warning(f"Could not read the request: {ex}")
+            return
+        if frame is None:
+            return
+        try:
+            request = types.AuthenticateRequest.from_frame(frame)
+        except types.InvalidMessage as ex:
+            logger.warning(f"Refused the request: {ex}")
+            response = types.AuthenticateResponse.denied()
+        else:
+            response = authenticate(self.remote_users, request)
+        # `StreamRequestHandler` sets `wbufsize` to 0, thus the write goes
+        # to the socket in full.
+        self.wfile.write(response.to_frame())
+
+
+def rate_limit[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    call_times: list[float] = []
 
     @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         now = time.monotonic()
         # Remove calls older than 60 seconds
         while call_times and now - call_times[0] > 60:
@@ -86,22 +91,23 @@ def rate_limit(fn):
 
 @rate_limit
 def authenticate(
-    remote_users: Iterable[str],
-    username: str,
-    password: str,
-) -> tuple[bool, str, bool]:
+    remote_users: frozenset[str],
+    request: types.AuthenticateRequest,
+) -> types.AuthenticateResponse:
     authenticator = pam.PamAuthenticator()
-    service = "hass-pam-authenticate"
-    if authenticator.authenticate(username, password, service):
-        response = AuthenticateResponse(
+    username = request.username
+    if authenticator.authenticate(
+        username=username,
+        password=request.password,
+        service=PAM_SERVICE,
+    ):
+        return types.AuthenticateResponse(
             ok=True,
             real_name=pwd.getpwnam(username).pw_gecos,
             local_only=username not in remote_users,
         )
-    else:
-        response = AuthenticateResponse(ok=False, real_name="", local_only=False)
-        logging.info(
-            f"Authentication failed for {username}: "
-            f"code={authenticator.code}, reason={authenticator.reason}"
-        )
-    return tuple(response)
+    logger.info(
+        f"Authentication failed for {username}: "
+        f"code={authenticator.code}, reason={authenticator.reason}"
+    )
+    return types.AuthenticateResponse.denied()

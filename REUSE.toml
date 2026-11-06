@@ -63,6 +63,7 @@ path = [
   "library/python/common/.envrc",
   "library/python/common/mypy.ini",
   "library/python/common/ruff.toml",
+  "library/python/hass-pam-authenticate/ruff.toml",
   "library/python/deploy-agent/.envrc",
   "library/python/deploy-agent/mypy.ini",
   "library/python/deploy-agent/ruff.toml",

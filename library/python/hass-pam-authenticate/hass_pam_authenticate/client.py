@@ -3,51 +3,64 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import click
-import http.client
-import os
 import socket
 import sys
-import xmlrpc.client
 
-from .types import AuthenticateResponse
+from pathlib import Path
+
+from clan_destiny.common import netstrings
+
+from . import types
+
+#: The time in seconds for each socket operation. It is longer than the
+#: delay of the rate limit of the server plus the delay of PAM after a
+#: failure.
+TIMEOUT = 10.0
 
 
 @click.command()
+@click.option("--username", envvar="username", required=True, show_envvar=True)
+@click.option("--password", envvar="password", required=True, show_envvar=True)
 @click.pass_context
-def client(ctx: click.Context) -> None:
-    username = getenv("username")
-    password = getenv("password")
-    client = UnixStreamXMLRPCClient(str(ctx.obj.socket_path))
-    response = AuthenticateResponse(*client.authenticate(username, password))
+def client(ctx: click.Context, username: str, password: str) -> None:
+    try:
+        request = types.AuthenticateRequest(username, password)
+    except types.InvalidMessage as ex:
+        raise click.ClickException(f"refusing the credentials: {ex}") from ex
+    response = authenticate(ctx.obj.socket_path, request)
     print(f"name = {response.real_name}")
     print("group = system-users")
     print(f"local_only = {'true' if response.local_only else 'false'}")
     sys.exit(0 if response.ok else 1)
 
 
-class UnixStreamXMLRPCClient(xmlrpc.client.ServerProxy):
-    def __init__(self, addr, **kwargs):
-        transport = UnixStreamTransport(addr)
-        super().__init__("http://", transport=transport, **kwargs)
-
-
-class UnixStreamTransport(xmlrpc.client.Transport):
-    def __init__(self, socket_path):
-        self.socket_path = socket_path
-        super().__init__()
-
-    def make_connection(self, host):
-        return UnixStreamHTTPConnection(self.socket_path)
-
-
-class UnixStreamHTTPConnection(http.client.HTTPConnection):
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(self.host)
-
-
-def getenv(var: str) -> str:
-    if value := os.environ.get(var):
-        return value
-    click.echo(f"Could not get the {var} from the environment", err=True)
-    sys.exit(1)
+def authenticate(
+    socket_path: Path,
+    request: types.AuthenticateRequest,
+) -> types.AuthenticateResponse:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(TIMEOUT)
+        try:
+            sock.connect(str(socket_path))
+            sock.sendall(request.to_frame())
+            sock.shutdown(socket.SHUT_WR)
+            frame = types.Session(sock.recv).read_one()
+        except OSError as ex:
+            raise click.ClickException(
+                f"could not get an answer from the server at "
+                f"{socket_path}: {ex}"
+            ) from ex
+        except netstrings.errors.Error as ex:
+            raise click.ClickException(
+                f"the answer of the server is not readable: {ex}"
+            ) from ex
+    if frame is None:
+        raise click.ClickException(
+            "the server closed the connection without an answer, see "
+            "its journal for the reason"
+        )
+    try:
+        return types.AuthenticateResponse.from_frame(frame)
+    except types.InvalidMessage as ex:
+        msg = f"the server sent an answer that this client cannot read: {ex}"
+        raise click.ClickException(msg) from ex
