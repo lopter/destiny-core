@@ -145,7 +145,10 @@ final: prev: {
 
           # 4.4 reads the worker version through `importlib.metadata`, and
           # always requires the backport.
-          dependencies = oldAttrs.dependencies ++ [ py.importlib-metadata ];
+          #
+          # Also pull in `twisted.optional-dependencies.tls` for TLS support.
+          dependencies =
+            oldAttrs.dependencies ++ [ py.importlib-metadata ] ++ py.twisted.optional-dependencies.tls;
 
           postPatch = ''
             cd worker
