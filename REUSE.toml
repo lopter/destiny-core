@@ -209,3 +209,9 @@ path = "third_party/pypi/ofxstatement-importlib-metadata.patch"
 precedence = "closest"
 SPDX-FileCopyrightText = "2024-2026 Louis Opter <louis@opter.org>"
 SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "third_party/buildbot_pb_detach_lost_broker.patch"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Louis Opter <louis@opter.org>"
+SPDX-License-Identifier = "GPL-2.0-only"

@@ -96,15 +96,21 @@ final: prev: {
           # in 4.4. The other two do not apply. Nothing here configures a
           # `DockerLatentWorker` registry, and the upstream tests do not run.
           #
-          # This patch is buildbot/buildbot#9266. Without it,
+          # The first patch is buildbot/buildbot#9266. Without it,
           # `buildbot.test` imports setuptools, and the step tests need
           # `buildbot.test.steps`. Remove the patch when `rev` includes it.
+          #
+          # The second patch: when a worker disconnects while the master
+          # attaches it, PB never calls the logout, so the master keeps the
+          # dead connection. Each later login of the worker then fails in the
+          # arbitration of the duplicate connection, until the master restarts.
           patches = [
             (final.fetchpatch {
               name = "buildbot-test-drop-setuptools-import.patch";
               url = "https://github.com/buildbot/buildbot/commit/1a1b9f21cdd8da848fc259674d264e8ed296853c.patch";
               hash = "sha256-F3g//dZkAMv/Q4hKwTPMDqzG6MbzpqvdsIQOSUhK0VQ=";
             })
+            ./buildbot_pb_detach_lost_broker.patch
           ];
 
           # The upstream suite takes about one hour and tests an alpha release.

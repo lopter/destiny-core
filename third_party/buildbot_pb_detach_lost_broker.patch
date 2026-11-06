@@ -1,0 +1,17 @@
+--- a/master/buildbot/worker/protocols/manager/pb.py
++++ b/master/buildbot/worker/protocols/manager/pb.py
+@@ -78,6 +78,14 @@
+ 
+         yield persp.attached(mind)
+ 
++        # PB registers the logout on the broker after this method returns, and
++        # a broker that is already lost never calls it. Detach here, so that
++        # the worker manager and the worker drop this connection. A worker
++        # always sends a mind; a change source logs in without one.
++        if mind is not None and mind.broker.disconnected:  # type: ignore[attr-defined]
++            persp.detached(mind)
++            raise pb.PBConnectionLost("the worker disconnected while it attached")
++
+         return (pb.IPerspective, persp, lambda: persp.detached(mind))
+ 
+     # ICredentialsChecker
