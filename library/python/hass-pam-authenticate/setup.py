@@ -10,7 +10,11 @@ setuptools.setup(
     version="1.0.0-rc.1",
     author="Louis Opter",
     author_email="louis@opter.org",
-    packages=setuptools.find_namespace_packages(),
+    # Without `include`, the search also finds `tests`, and each package
+    # in one environment installs its own `tests` package.
+    packages=setuptools.find_namespace_packages(
+        include=["hass_pam_authenticate*"]
+    ),
     include_package_data=True,
     entry_points={
         "console_scripts": [

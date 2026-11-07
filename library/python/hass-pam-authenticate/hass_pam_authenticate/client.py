@@ -13,8 +13,7 @@ from clan_destiny.common import netstrings
 from . import types
 
 #: The time in seconds for each socket operation. It is longer than the
-#: delay of the rate limit of the server plus the delay of PAM after a
-#: failure.
+#: delay of PAM after a failure.
 TIMEOUT = 10.0
 
 

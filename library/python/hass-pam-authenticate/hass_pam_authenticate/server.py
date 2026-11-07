@@ -3,14 +3,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import click
-import functools
+import collections
 import logging
 import pam
 import pwd
 import socketserver
 import time
-
-from collections.abc import Callable
 
 from clan_destiny.common import netstrings, systemd
 
@@ -27,10 +25,38 @@ PAM_SERVICE = "hass-pam-authenticate"
     help="Do not set `local_only` for this user",
     multiple=True,
 )
+@click.option(
+    "--max-failures",
+    type=click.IntRange(min=1),
+    default=10,
+    show_default=True,
+    help=(
+        "The failed authentications, of all users together, in one window. "
+        "Past this number, the server refuses each request without calling "
+        "PAM."
+    ),
+)
+@click.option(
+    "--failure-window",
+    "failure_window_sec",
+    type=click.FloatRange(min=0, min_open=True),
+    default=60.0,
+    show_default=True,
+    help="The length in seconds of the window of `--max-failures`.",
+)
 @click.pass_context
-def server(ctx: click.Context, remote_user: tuple[str, ...]) -> None:
+def server(
+    ctx: click.Context,
+    remote_user: tuple[str, ...],
+    max_failures: int,
+    failure_window_sec: float,
+) -> None:
     class BoundHandler(Handler):
         remote_users = frozenset(remote_user)
+        failure_budget = FailureBudget(
+            max_failures=max_failures,
+            window_sec=failure_window_sec,
+        )
 
     server = systemd.UnixStreamServer(ctx.obj.socket_name, BoundHandler)
     try:
@@ -47,6 +73,7 @@ class Handler(socketserver.StreamRequestHandler):
     timeout = 10.0
 
     remote_users: frozenset[str]
+    failure_budget: FailureBudget
 
     def handle(self) -> None:
         try:
@@ -64,38 +91,31 @@ class Handler(socketserver.StreamRequestHandler):
             logger.warning(f"Refused the request: {ex}")
             response = types.AuthenticateResponse.denied()
         else:
-            response = authenticate(self.remote_users, request)
+            response = authenticate(
+                self.failure_budget,
+                self.remote_users,
+                request,
+            )
         # `StreamRequestHandler` sets `wbufsize` to 0, thus the write goes
         # to the socket in full.
         self.wfile.write(response.to_frame())
 
 
-def rate_limit[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
-    call_times: list[float] = []
-
-    @functools.wraps(fn)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        now = time.monotonic()
-        # Remove calls older than 60 seconds
-        while call_times and now - call_times[0] > 60:
-            call_times.pop(0)
-        if len(call_times) >= 4:
-            msg = f"Called {call_times} in the past minute, sleeping for 5s"
-            logger.warning(msg)
-            time.sleep(5)
-        call_times.append(now)
-        return fn(*args, **kwargs)
-
-    return wrapper
-
-
-@rate_limit
 def authenticate(
+    failure_budget: FailureBudget,
     remote_users: frozenset[str],
     request: types.AuthenticateRequest,
 ) -> types.AuthenticateResponse:
-    authenticator = pam.PamAuthenticator()
     username = request.username
+    if failure_budget.is_exhausted():
+        logger.warning(
+            f"Refused the request for {username} without calling PAM: "
+            f"{failure_budget.max_failures} authentications failed in the "
+            f"past {failure_budget.window_sec:.0f}s, the next request is "
+            f"accepted in {failure_budget.seconds_until_available():.0f}s"
+        )
+        return types.AuthenticateResponse.denied()
+    authenticator = pam.PamAuthenticator()
     if authenticator.authenticate(
         username=username,
         password=request.password,
@@ -106,8 +126,48 @@ def authenticate(
             real_name=pwd.getpwnam(username).pw_gecos,
             local_only=username not in remote_users,
         )
+    failure_budget.record_failure()
     logger.info(
         f"Authentication failed for {username}: "
         f"code={authenticator.code}, reason={authenticator.reason}"
     )
     return types.AuthenticateResponse.denied()
+
+
+class FailureBudget:
+    """Count the failed authentications in a sliding window.
+
+    The count is the same for all users, because the client does not
+    give the address of the user. pam_faillock counts the failures of
+    each user.
+
+    The server refuses a request at once when the budget is exhausted,
+    instead of waiting: it serves one connection at a time, thus a wait
+    would also delay the requests of the other users.
+    """
+
+    def __init__(self, max_failures: int, window_sec: float) -> None:
+        self.max_failures = max_failures
+        self.window_sec = window_sec
+        self._failures: collections.deque[float] = collections.deque()
+
+    def is_exhausted(self) -> bool:
+        self._forget_expired(now=time.monotonic())
+        return len(self._failures) >= self.max_failures
+
+    def seconds_until_available(self) -> float:
+        """Return the time until the oldest failure leaves the window."""
+        now = time.monotonic()
+        self._forget_expired(now=now)
+        if len(self._failures) < self.max_failures:
+            return 0.0
+        return self._failures[0] + self.window_sec - now
+
+    def record_failure(self) -> None:
+        now = time.monotonic()
+        self._forget_expired(now=now)
+        self._failures.append(now)
+
+    def _forget_expired(self, now: float) -> None:
+        while self._failures and now - self._failures[0] >= self.window_sec:
+            self._failures.popleft()

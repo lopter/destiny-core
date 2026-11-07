@@ -10,7 +10,6 @@
         pname = "hass-pam-authenticate";
         src = ./.;
         version = "1.0.0-rc.1";
-        doCheck = false;
         pyproject = true;
 
         build-system = with pkgs.python3Packages; [
@@ -28,6 +27,11 @@
 
         propagatedBuildInputs = with pkgs; [
           coreutils
+        ];
+
+        nativeCheckInputs = with pkgs.python3Packages; [
+          dobles
+          pytestCheckHook
         ];
       };
     in
