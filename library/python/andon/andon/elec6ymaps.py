@@ -26,13 +26,17 @@ import urllib.request
 
 logger = logging.getLogger("andon.elec6ymaps")
 
-API_BASE = "https://api.electricitymaps.com/v3"
+API_BASE = "https://api.electricitymaps.com/v4"
 CAISO_ZONE = "US-CAL-CISO"
 
 # The API serves 5_minutes, 15_minutes and hourly. CAISO has real
 # 5 minute points: /carbon-intensity/history returns 288 of them for a
 # 24 hour window, none of them flagged as estimated.
 TEMPORAL_GRANULARITY = "5_minutes"
+
+# The API takes direct or lifecycle and documents no default, so
+# always send it.
+EMISSION_FACTOR_TYPE = "lifecycle"
 
 TIMEOUT_S = 30.0
 
@@ -65,12 +69,14 @@ class Client:
         api_token: str,
         zone: str = CAISO_ZONE,
         temporal_granularity: str = TEMPORAL_GRANULARITY,
+        emission_factor_type: str = EMISSION_FACTOR_TYPE,
         attempts: int = ATTEMPTS,
         backoff_s: float = BACKOFF_S,
     ) -> None:
         self._api_token = api_token
         self._zone = zone
         self._temporal_granularity = temporal_granularity
+        self._emission_factor_type = emission_factor_type
         self._attempts = attempts
         self._backoff_s = backoff_s
         # ssl.create_default_context() is what makes the request safe:
@@ -117,6 +123,7 @@ class Client:
             query={
                 "zone": self._zone,
                 "temporalGranularity": self._temporal_granularity,
+                "emissionFactorType": self._emission_factor_type,
             },
         )
         url = f"{API_BASE}/{path}?{query}"
@@ -173,7 +180,8 @@ class Client:
         logger.info(
             f"{self._zone}: {value}gCO2eq/kWh for "
             f"{payload.get('datetime')}, granularity "
-            f"{payload.get('temporalGranularity')}, updated at "
+            f"{payload.get('temporalGranularity')}, emission factor "
+            f"{payload.get('emissionFactorType')}, updated at "
             f"{payload.get('updatedAt')}, estimated "
             f"{payload.get('isEstimated')}"
         )
