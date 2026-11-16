@@ -10,48 +10,38 @@
   stdenv,
 }:
 let
-  mkLightsd =
-    {
-      pname,
-      version,
-      src,
-      meta,
-    }:
-    stdenv.mkDerivation {
-      inherit
-        pname
-        version
-        src
-        meta
-        ;
-
-      nativeBuildInputs = [
-        cmake
-      ];
-
-      cmakeFlags = [
-        # My CMakeLists.txt apparently doesn't set CFLAGS correctly
-        # if the build type isn't specified in uppercase.
-        "-DCMAKE_BUILD_TYPE=RELEASE"
-        # Oldest version supported by CMake:
-        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-      ];
-
-      buildInputs = [
-        libevent
-      ];
-    };
-in
-mkLightsd rec {
-  pname = "lightsd";
   version = "1.2.1";
+in
+stdenv.mkDerivation {
+  pname = "lightsd";
+  inherit version;
 
   src = fetchFromGitHub {
     owner = "lopter";
     repo = "lightsd";
-    rev = "${version}";
+    rev = version;
     sha256 = "wCwV6RSwAsqxbTRii1c3SqVEzo8BZlmvyoxRpWP7n30=";
   };
+
+  patches = [
+    ./lightsd_wip.patch
+  ];
+
+  nativeBuildInputs = [
+    cmake
+  ];
+
+  cmakeFlags = [
+    # My CMakeLists.txt apparently doesn't set CFLAGS correctly
+    # if the build type isn't specified in uppercase.
+    "-DCMAKE_BUILD_TYPE=RELEASE"
+    # Oldest version supported by CMake:
+    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+  ];
+
+  buildInputs = [
+    libevent
+  ];
 
   meta = with lib; {
     description = "A daemon to control smart bulbs";

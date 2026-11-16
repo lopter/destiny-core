@@ -1,0 +1,369 @@
+diff --git a/core/jsonrpc.c b/core/jsonrpc.c
+index 9825cdb..89b4291 100644
+--- a/core/jsonrpc.c
++++ b/core/jsonrpc.c
+@@ -102,20 +102,32 @@ lgtd_jsonrpc_type_float_between_0_and_360(const jsmntok_t *t,
+         return false;
+     }
+ 
++    const char * const t_end = json + t->end;
+     const char *endptr = NULL;
+     errno = 0;
+     long intpart = strtol(&json[t->start], (char **)&endptr, 10);
+-    if ((endptr != json + t->end && *endptr != '.')
++    if ((endptr != t_end && *endptr != '.')
+         || errno == ERANGE || intpart < 0 || intpart > 360
+         || (intpart == 0 && c == '-')) {
+         return false;
+     }
+-    if (endptr == json + t->end) {
++    if (endptr == t_end) {
+         return true;
+     }
+-    long fracpart = strtol(++endptr, (char **)&endptr, 10);
+-    return endptr == json + t->end && errno != ERANGE
+-        && fracpart >= 0 && (intpart < 360 || fracpart == 0);
++    // lgtd_jsonrpc_float_range_to_uint16 converts every byte after the dot as
++    // if it were a digit and drops the ones it doesn't have the precision
++    // for, so check them one by one: strtol would accept a sign (e.g: 0.-0)
++    // and would also return ERANGE on a long fraction:
++    bool fracpart_is_zero = true;
++    for (const char *fracpart = ++endptr; fracpart != t_end; fracpart++) {
++        if (*fracpart < '0' || *fracpart > '9') {
++            return false;
++        }
++        if (*fracpart != '0') {
++            fracpart_is_zero = false;
++        }
++    }
++    return intpart < 360 || fracpart_is_zero;
+ }
+ 
+ static bool
+@@ -143,9 +155,9 @@ lgtd_jsonrpc_type_bool(const jsmntok_t *t, const char *json)
+ static bool
+ lgtd_jsonrpc_type_null(const jsmntok_t *t, const char *json)
+ {
+-    return memcmp(
+-        &json[t->start], "null", LGTD_MIN(t->size, (int)sizeof("null"))
+-    );
++    return t->type == JSMN_PRIMITIVE
++        && LGTD_JSONRPC_TOKEN_LEN(t) == (int)sizeof("null") - 1
++        && !memcmp(&json[t->start], "null", sizeof("null") - 1);
+ }
+ 
+ static bool
+@@ -213,13 +225,16 @@ lgtd_jsonrpc_float_range_to_uint16(const char *s, int len, int start, int stop)
+ {
+     assert(s);
+     assert(len > 0);
++    assert(start >= 0);
+     assert(start < stop);
++    // the fixed point arithmetic below needs the range to fit in an int:
++    assert(stop <= INT32_MAX / LGTD_JSONRPC_FLOAT_PREC);
+ 
+     int range;
+     range = stop * LGTD_JSONRPC_FLOAT_PREC - start * LGTD_JSONRPC_FLOAT_PREC;
+     const char *dot = NULL;
+-    long fracpart = 0;
+-    long intpart = strtol(s, (char **)&dot, 10) * LGTD_JSONRPC_FLOAT_PREC;
++    int fracpart = 0;
++    int intpart = strtol(s, (char **)&dot, 10) * LGTD_JSONRPC_FLOAT_PREC;
+     if (dot - s != len && *dot == '.') {
+         for (int i = dot - s + 1, multiplier = LGTD_JSONRPC_FLOAT_PREC / 10;
+              i != len && multiplier != 0;
+@@ -227,7 +242,12 @@ lgtd_jsonrpc_float_range_to_uint16(const char *s, int len, int start, int stop)
+             fracpart += (s[i] - '0') * multiplier;
+         }
+     }
+-    return ((int64_t)intpart + (int64_t)fracpart) * UINT16_MAX / (int64_t)range;
++    // round to the closest uint16: with truncation, every value returned by
++    // lgtd_jsonrpc_uint16_range_to_float_string decreases by one unit each
++    // time it is sent back to lightsd:
++    assert(intpart + fracpart >= start * LGTD_JSONRPC_FLOAT_PREC);
++    uint32_t value = intpart + fracpart - start * LGTD_JSONRPC_FLOAT_PREC;
++    return ((uint64_t)value * UINT16_MAX + range / 2) / range;
+ }
+ 
+ void
+@@ -236,7 +256,12 @@ lgtd_jsonrpc_uint16_range_to_float_string(uint16_t encoded, int start, int stop,
+ {
+     assert(out);
+     assert(size > 1);
++    // a negative start would need a sign in front of the number, which isn't
++    // implemented:
++    assert(start >= 0);
+     assert(start < stop);
++    // the fixed point arithmetic below needs the range to fit in an int:
++    assert(stop <= INT32_MAX / LGTD_JSONRPC_FLOAT_PREC);
+ 
+     if (size < 2) {
+         if (size) {
+@@ -247,7 +272,8 @@ lgtd_jsonrpc_uint16_range_to_float_string(uint16_t encoded, int start, int stop,
+ 
+     int range;
+     range = stop * LGTD_JSONRPC_FLOAT_PREC - start * LGTD_JSONRPC_FLOAT_PREC;
+-    int value = (uint64_t)encoded * (uint64_t)range / UINT16_MAX;
++    int value = start * LGTD_JSONRPC_FLOAT_PREC
++        + (uint64_t)encoded * range / UINT16_MAX;
+ 
+     if (!value) {
+         out[0] = '0';
+@@ -919,7 +945,7 @@ lgtd_jsonrpc_check_and_call_set_waveform(struct lgtd_client *client)
+         LGTD_JSONRPC_TOKEN_LEN(params.skew_ratio),
+         0, 1
+     );
+-    skew_ratio -= UINT16_MAX / 2;
++    skew_ratio += INT16_MIN;
+     bool transient = params.transient ?
+         client->json[params.transient->start] == 't' : true;
+ 
+diff --git a/core/lightsd.h b/core/lightsd.h
+index 07e409f..4e92c2a 100644
+--- a/core/lightsd.h
++++ b/core/lightsd.h
+@@ -34,7 +34,7 @@
+ 
+ #pragma once
+ 
+-#ifndef __attribute__
+-# define __atttribute__(e)
++#ifndef __GNUC__
++# define __attribute__(e)
+ #endif
+ 
+diff --git a/core/proto.c b/core/proto.c
+index d7dcf12..4927d7c 100644
+--- a/core/proto.c
++++ b/core/proto.c
+@@ -157,7 +157,7 @@ lgtd_proto_set_waveform(struct lgtd_client *client,
+     assert(brightness >= 0 && brightness <= UINT16_MAX);
+     assert(kelvin >= 2500 && kelvin <= 9000);
+     assert(waveform <= LGTD_LIFX_WAVEFORM_SQUARE);
+-    assert(skew_ratio >= -32767 && skew_ratio <= 32768);
++    assert(skew_ratio >= INT16_MIN && skew_ratio <= INT16_MAX);
+     assert(period >= 0);
+     assert(cycles >= 0);
+ 
+diff --git a/docs/changelog.rst b/docs/changelog.rst
+index bc39e69..023e200 100644
+--- a/docs/changelog.rst
++++ b/docs/changelog.rst
+@@ -14,6 +14,24 @@ Given a version number MAJOR.MINOR.PATCH:
+ 1.2.2 (unreleased)
+ ------------------
+ 
++Fixes
++~~~~~
++
++- Floats are now rounded instead of truncated when they are converted: the
++  values returned by ``get_light_state`` were losing one unit of precision
++  each time they were sent back to lightsd.
++- ``set_waveform`` was sending the smallest ``skew_ratio`` understood by the
++  bulbs instead of the biggest one when it was given a ``skew_ratio`` of 1.
++- A hue with more than 18 digits after the dot is accepted again instead of
++  being rejected as an invalid parameter (the extra digits are ignored).
++- A hue like ``0.-0`` was accepted by ``set_light_from_hsbk`` and
++  ``set_waveform`` and converted into a negative value: lightsd would either
++  abort (when built with assertions) or set a random hue on the bulbs.
++- Float conversions now work when the beginning of the range isn't 0 (no
++  JSON-RPC method uses such a range at the moment).
++- A request with an ``id`` set to ``null`` is now answered instead of being
++  rejected as an invalid request.
++
+ 1.2.1 (2017-02-12)
+ ------------------
+ 
+diff --git a/tests/core/jsonrpc/test_jsonrpc_check_and_call_set_waveform.c b/tests/core/jsonrpc/test_jsonrpc_check_and_call_set_waveform.c
+index 382d42e..4e83562 100644
+--- a/tests/core/jsonrpc/test_jsonrpc_check_and_call_set_waveform.c
++++ b/tests/core/jsonrpc/test_jsonrpc_check_and_call_set_waveform.c
+@@ -24,6 +24,7 @@ lgtd_lifx_wire_waveform_string_id_to_type(const char *s, int len)
+ }
+ 
+ static int set_waveform_call_count = 0;
++static int expected_skew_ratio = 0;
+ 
+ void
+ lgtd_proto_set_waveform(struct lgtd_client *client,
+@@ -76,8 +77,11 @@ lgtd_proto_set_waveform(struct lgtd_client *client,
+     if (cycles != 10) {
+         errx(1, "Invalid cycles: %d, expected: 10", (int)cycles);
+     }
+-    if (skew_ratio != 0) {
+-        errx(1, "Invalid skew_ratio: %d, expected: 0", skew_ratio);
++    if (skew_ratio != expected_skew_ratio) {
++        errx(
++            1, "Invalid skew_ratio: %d, expected: %d",
++            skew_ratio, expected_skew_ratio
++        );
+     }
+     if (waveform != LGTD_LIFX_WAVEFORM_SAW) {
+         errx(
+@@ -92,6 +96,7 @@ lgtd_proto_set_waveform(struct lgtd_client *client,
+         }
+         break;
+     case 1:
++    case 2:
+         if (!transient) {
+             errx(1, "Invalid transient: false (expected true)");
+         }
+@@ -168,5 +173,35 @@ main(void)
+         errx(1, "lgtd_proto_set_waveform wasn't called");
+     }
+ 
++    // a skew_ratio of 1 must give the biggest value the bulbs understand:
++    expected_skew_ratio = INT16_MAX;
++    json = ("{"
++        "\"jsonrpc\": \"2.0\","
++        "\"method\": \"set_waveform\","
++        "\"params\": {"
++            "\"target\": \"*\", "
++            "\"hue\": 324.2341514, "
++            "\"saturation\": 0.234, "
++            "\"brightness\": 1.0, "
++            "\"kelvin\": 4200,"
++            "\"cycles\": 10,"
++            "\"period\": 1000,"
++            "\"skew_ratio\": 1,"
++            "\"waveform\": \"SAW\""
++        "},"
++        "\"id\": \"42\""
++    "}");
++    client.json = json;
++    parsed = parse_json(tokens, LGTD_ARRAY_SIZE(tokens), json, strlen(json));
++    memset(&req, 0, sizeof(req));
++    ok = lgtd_jsonrpc_check_and_extract_request(&req, tokens, parsed, json);
++    if (!ok) {
++        errx(1, "can't parse request");
++    }
++    lgtd_jsonrpc_check_and_call_set_waveform(&client);
++    if (set_waveform_call_count != 3) {
++        errx(1, "lgtd_proto_set_waveform wasn't called");
++    }
++
+     return 0;
+ }
+diff --git a/tests/core/jsonrpc/test_jsonrpc_extract_request_null_id.c b/tests/core/jsonrpc/test_jsonrpc_extract_request_null_id.c
+new file mode 100644
+index 0000000..8bcd84b
+--- /dev/null
++++ b/tests/core/jsonrpc/test_jsonrpc_extract_request_null_id.c
+@@ -0,0 +1,41 @@
++#include "jsonrpc.c"
++
++#include "mock_client_buf.h"
++#include "mock_log.h"
++#include "mock_proto.h"
++#include "mock_wire_proto.h"
++#include "test_jsonrpc_utils.h"
++
++int
++main(void)
++{
++    jsmntok_t tokens[32];
++    const char json[] = ("{"
++        "\"jsonrpc\": \"2.0\","
++        "\"method\": \"hello\","
++        "\"id\": null"
++    "}");
++    int parsed = parse_json(
++        tokens, LGTD_ARRAY_SIZE(tokens), json, sizeof(json)
++    );
++
++    struct lgtd_jsonrpc_request req = TEST_REQUEST_INITIALIZER;
++    bool ok = lgtd_jsonrpc_check_and_extract_request(
++        &req, tokens, parsed, json
++    );
++
++    if (!ok) {
++        errx(1, "return value should be true");
++    }
++
++    if (!req.id) {
++        errx(1, "missing id");
++    }
++    int idlen = LGTD_JSONRPC_TOKEN_LEN(req.id);
++    if (idlen != (int)sizeof("null") - 1
++        || strncmp(&json[req.id->start], "null", idlen)) {
++        errx(1, "wrong id [%.*s] (expected null)", idlen, &json[req.id->start]);
++    }
++
++    return 0;
++}
+diff --git a/tests/core/jsonrpc/test_jsonrpc_float_range_to_uint16_round_trip.c b/tests/core/jsonrpc/test_jsonrpc_float_range_to_uint16_round_trip.c
+new file mode 100644
+index 0000000..66ba15b
+--- /dev/null
++++ b/tests/core/jsonrpc/test_jsonrpc_float_range_to_uint16_round_trip.c
+@@ -0,0 +1,43 @@
++#include "jsonrpc.c"
++
++#include "mock_client_buf.h"
++#include "mock_log.h"
++#include "mock_proto.h"
++#include "mock_wire_proto.h"
++#include "test_jsonrpc_utils.h"
++
++static void
++test_round_trip(int start, int stop)
++{
++    for (int encoded = 0; encoded <= UINT16_MAX; encoded++) {
++        char buf[32];
++        lgtd_jsonrpc_uint16_range_to_float_string(
++            encoded, start, stop, buf, sizeof(buf)
++        );
++        int decoded = lgtd_jsonrpc_float_range_to_uint16(
++            buf, strlen(buf), start, stop
++        );
++        if (decoded != encoded) {
++            lgtd_errx(
++                1, "%d was converted to %s then back to %d (range %d to %d)",
++                encoded, buf, decoded, start, stop
++            );
++        }
++    }
++}
++
++int
++main(void)
++{
++    int start = 0, ratio_stop = 1, hue_stop = 360;
++
++    test_round_trip(start, ratio_stop);
++    test_round_trip(start, hue_stop);
++
++    // no method uses a range that doesn't start at 0 (yet):
++    int sub_range_start = 100;
++
++    test_round_trip(sub_range_start, hue_stop);
++
++    return 0;
++}
+diff --git a/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_invalid.c b/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_invalid.c
+index 5620378..2490b09 100644
+--- a/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_invalid.c
++++ b/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_invalid.c
+@@ -25,6 +25,9 @@ main(void)
+     test_float("[0.1a234]");
+     test_float("[360a]");
+     test_float("[360.1]");
++    test_float("[0.-0]");
++    test_float("[0.+0]");
++    test_float("[1.+9]");
+ 
+     return 0;
+ }
+diff --git a/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_valid.c b/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_valid.c
+index 0c14cba..2f872b6 100644
+--- a/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_valid.c
++++ b/tests/core/jsonrpc/test_jsonrpc_type_float_between_0_and_360_valid.c
+@@ -28,6 +28,8 @@ main(void)
+     test_float("[231.]");
+     test_float("[359.1]");
+     test_float("[360]");
++    test_float("[360.000]");
++    test_float("[0.9999999999999999999999]");
+ 
+     return 0;
+ }
