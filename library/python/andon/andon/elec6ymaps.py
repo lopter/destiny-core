@@ -2,19 +2,6 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Read the carbon intensity of a zone from Electricity Maps.
-
-Only the standard library is used: urllib.request does the HTTP and ssl
-builds the TLS context. See Client.__init__ for what validates the
-server certificate.
-
-The free API tier is tied to one zone, picked when the token is created,
-and allows about 50 requests per hour. The zone series is revised
-continuously: a refresh pass rewrites points across the whole 24 hour
-window every 11 to 44 minutes, so polling faster than every 10 minutes
-returns the same value and only spends quota.
-"""
-
 import json
 import logging
 import ssl
@@ -28,15 +15,6 @@ logger = logging.getLogger("andon.elec6ymaps")
 
 API_BASE = "https://api.electricitymaps.com/v4"
 CAISO_ZONE = "US-CAL-CISO"
-
-# The API serves 5_minutes, 15_minutes and hourly. CAISO has real
-# 5 minute points: /carbon-intensity/history returns 288 of them for a
-# 24 hour window, none of them flagged as estimated.
-TEMPORAL_GRANULARITY = "5_minutes"
-
-# The API takes direct or lifecycle and documents no default, so
-# always send it.
-EMISSION_FACTOR_TYPE = "lifecycle"
 
 TIMEOUT_S = 30.0
 
@@ -68,15 +46,11 @@ class Client:
         self,
         api_token: str,
         zone: str = CAISO_ZONE,
-        temporal_granularity: str = TEMPORAL_GRANULARITY,
-        emission_factor_type: str = EMISSION_FACTOR_TYPE,
         attempts: int = ATTEMPTS,
         backoff_s: float = BACKOFF_S,
     ) -> None:
         self._api_token = api_token
         self._zone = zone
-        self._temporal_granularity = temporal_granularity
-        self._emission_factor_type = emission_factor_type
         self._attempts = attempts
         self._backoff_s = backoff_s
         # ssl.create_default_context() is what makes the request safe:
@@ -89,7 +63,7 @@ class Client:
         self._ssl_context = ssl.create_default_context()
 
     def carbon_intensity(self) -> int:
-        """gCO2eq/kWh for the most recent interval of self._zone.
+        """gCO2eq/kWh for the latest data point of self._zone.
 
         Tries self._attempts times, then raises Error listing every
         failure.
@@ -97,7 +71,7 @@ class Client:
         failures: list[str] = []
         for attempt in range(1, self._attempts + 1):
             try:
-                payload = self._get(path="carbon-intensity/latest")
+                payload = self._get(path="home-assistant")
                 return self._parse_carbon_intensity(payload=payload)
             except Error as error:
                 failures.append(f"attempt {attempt}: {error}")
@@ -119,13 +93,7 @@ class Client:
         )
 
     def _get(self, path: str) -> Payload:
-        query = urllib.parse.urlencode(
-            query={
-                "zone": self._zone,
-                "temporalGranularity": self._temporal_granularity,
-                "emissionFactorType": self._emission_factor_type,
-            },
-        )
+        query = urllib.parse.urlencode(query={"zone": self._zone})
         url = f"{API_BASE}/{path}?{query}"
         request = urllib.request.Request(
             url=url,
@@ -169,20 +137,20 @@ class Client:
         return payload
 
     def _parse_carbon_intensity(self, payload: Payload) -> int:
-        value = payload.get("carbonIntensity")
-        # bool is a subclass of int, so reject it explicitly.
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise Error(
-                f"{self._zone}: carbonIntensity is {value!r}, "
-                f"expected a number; the payload holds "
-                f"{sorted(payload)}"
-            )
-        logger.info(
-            f"{self._zone}: {value}gCO2eq/kWh for "
-            f"{payload.get('datetime')}, granularity "
-            f"{payload.get('temporalGranularity')}, emission factor "
-            f"{payload.get('emissionFactorType')}, updated at "
-            f"{payload.get('updatedAt')}, estimated "
-            f"{payload.get('isEstimated')}"
-        )
-        return round(value)
+        match payload:
+            case {
+                "status": "ok",
+                "data": {"carbonIntensity": int() | float() as value, **data},
+                "units": {"carbonIntensity": "gCO2eq/kWh"},
+            } if not isinstance(value, bool):
+                logger.info(
+                    f"{self._zone}: {value}gCO2eq/kWh for "
+                    f"{data.get('datetime')}, fossil fuel "
+                    f"{data.get('fossilFuelPercentage')}%"
+                )
+                return round(value)
+            case _:
+                raise Error(
+                    f"{self._zone}: expected status 'ok' and a numeric "
+                    f"data.carbonIntensity in gCO2eq/kWh, got {payload!r}"
+                )
