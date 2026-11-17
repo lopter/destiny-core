@@ -83,11 +83,6 @@
           ];
         };
 
-      # Runs a program in a bubblewrap sandbox that only exposes what an AI
-      # coding agent needs. CLAUDE_SANDBOX_BWRAP_ARGS is a newline-separated
-      # list of extra bwrap arguments for wrappers that need more (see
-      # claude-desktop-sandbox below); they come after the binds below so that
-      # they can bind into the private $HOME and /run/user/$UID.
       packages.claude-sandbox = pkgs.writeShellApplication {
         name = "claude-sandbox";
         runtimeInputs = with pkgs; [ bubblewrap ];
@@ -136,38 +131,42 @@
         '';
       };
 
-      # Runs claude-desktop (Electron) through claude-sandbox. Beyond what the
-      # sandbox exposes it needs the Wayland socket (a read-only bind is enough
-      # to connect, and the compositor remains the isolation boundary), the GPU
-      # render nodes, and a persistent ~/.config/Claude since the sandbox's
-      # $HOME is a tmpfs. The session D-Bus is deliberately left out: without
-      # it Electron falls back to its "basic" safeStorage backend instead of
-      # KWallet, and the sandbox does not get to talk to every service on the
-      # bus. Like `claude-sandbox claude`, this looks claude-desktop up on
-      # PATH: bwrap inherits the environment, so the caller can put it there
-      # with a wrapper instead of installing it in ~/.nix-profile, where it
-      # would also be an unsandboxed entry point.
-      packages.claude-desktop-sandbox = pkgs.writeShellApplication {
-        name = "claude-desktop-sandbox";
+      packages.claude-gui-sandbox = pkgs.writeShellApplication {
+        name = "claude-gui-sandbox";
         text = ''
           runtime_dir="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
           wayland_socket="$runtime_dir/''${WAYLAND_DISPLAY:-wayland-0}"
-          config_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/Claude"
 
           [ -S "$wayland_socket" ] || {
-              printf >&2 "%s: no Wayland socket at %s; claude-desktop must be started from a Wayland session\n" \
+              printf >&2 "%s: no Wayland socket at %s; start this from a Wayland session, or use claude-sandbox if no window is needed\n" \
                   "$(basename "$0")" "$wayland_socket"
               exit 1
           }
+
+          CLAUDE_SANDBOX_BWRAP_ARGS="$(printf '%s\n' \
+              ''${CLAUDE_SANDBOX_BWRAP_ARGS:+"$CLAUDE_SANDBOX_BWRAP_ARGS"} \
+              --ro-bind "$wayland_socket" "$wayland_socket" \
+              --dev-bind-try /dev/dri /dev/dri \
+          )"
+          export CLAUDE_SANDBOX_BWRAP_ARGS
+          exec ${pkgs.lib.getExe config.packages.claude-sandbox} "$@"
+        '';
+      };
+
+      packages.claude-desktop-sandbox = pkgs.writeShellApplication {
+        name = "claude-desktop-sandbox";
+        text = ''
+          # claude-desktop (Electron) needs a persistent ~/.config/Claude.
+          config_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/Claude"
+
           mkdir -p "$config_dir"
 
           CLAUDE_SANDBOX_BWRAP_ARGS="$(printf '%s\n' \
-              --ro-bind "$wayland_socket" "$wayland_socket" \
-              --dev-bind-try /dev/dri /dev/dri \
+              ''${CLAUDE_SANDBOX_BWRAP_ARGS:+"$CLAUDE_SANDBOX_BWRAP_ARGS"} \
               --bind "$config_dir" "$config_dir" \
           )"
           export CLAUDE_SANDBOX_BWRAP_ARGS
-          exec ${pkgs.lib.getExe config.packages.claude-sandbox} claude-desktop "$@"
+          exec ${pkgs.lib.getExe config.packages.claude-gui-sandbox} claude-desktop "$@"
         '';
       };
 
