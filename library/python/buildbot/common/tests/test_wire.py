@@ -10,6 +10,7 @@ netstring framing itself.
 
 import contextlib
 import json
+import re
 import socket
 from collections.abc import Iterator
 from typing import Literal
@@ -121,22 +122,32 @@ def test_a_clamped_error_fits_one_line(text: str) -> None:
     assert len(message.to_line()) <= wire.MAX_LINE_BYTES
 
 
-def test_a_clamped_error_says_how_much_it_dropped() -> None:
-    """A clamped error ends with a note about the removed characters."""
-    clamped = wire.clamp_error("\x01" * 64 * 1024)
+def test_a_clamped_error_keeps_its_start_and_its_end() -> None:
+    """A clamped error has a note between its start and its end."""
+    text = "start " + "\x01" * 64 * 1024 + " end"
 
-    assert "more characters, see the service's log" in clamped
+    clamped = wire.clamp_error(text)
+
+    note = re.search(_note(r"(\d+)").replace("[", r"\["), clamped)
+    assert note is not None
+    assert clamped.startswith("start \x01")
+    assert clamped.endswith("\x01 end")
+    assert len(clamped) - len(note[0]) == len(text) - int(note[1])
 
 
-_NOTE_ONLY = "\n[100 more characters, see the service's log]"
+def _note(removed: object) -> str:
+    return f"\n[{removed} characters removed, see the service's log]\n"
 
 
 @pytest.mark.parametrize(
     ("text", "budget", "clamped"),
     [
         pytest.param("x" * 100, 40, "x" * 40, id="no-room-for-the-note"),
-        pytest.param("x" * 100, 46, _NOTE_ONLY, id="room-for-the-note-only"),
-        pytest.param("\x01" * 100, 50, _NOTE_ONLY, id="no-room-for-one-escape"),
+        pytest.param("x" * 100, 51, _note(100), id="room-for-the-note-only"),
+        pytest.param(
+            "x" * 100, 53, "x" + _note(98) + "x", id="room-for-two-characters"
+        ),
+        pytest.param("\x01" * 100, 56, _note(100), id="no-room-for-one-escape"),
         pytest.param("x" * 100, 0, "", id="no-room"),
     ],
 )

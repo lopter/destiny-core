@@ -68,33 +68,53 @@ class DecodeError(Exception):
 def clamp_error(text: str, budget: int = MAX_ERROR_BYTES) -> str:
     """Return `text`, cut so that its JSON encoding fits in `budget` bytes.
 
-    A cut text ends with a note that gives the number of removed
-    characters. If `budget` cannot hold the note, the cut text has no
-    note. The function counts encoded bytes, because JSON encodes a
-    control character in six bytes.
+    A cut text keeps its start and its end, because the cause of a Nix
+    error is in its last lines. A note between the two parts gives the
+    number of removed characters. If `budget` cannot hold the note, the
+    result is a start of the text without a note. The function counts
+    encoded bytes, because JSON encodes a control character in six bytes.
     """
     if _encoded_len(text) <= budget:
         return text
-    note = "\n[{} more characters, see the service's log]"
+    note = "\n[{} characters removed, see the service's log]\n"
     room = budget - _encoded_len(note.format(len(text)))
     if room < 0:
-        return _cut(text, budget)
-    kept = _cut(text, room)
-    return kept + note.format(len(text) - len(kept))
+        return _keep_start(text, budget)
+    start = _keep_start(text, room // 2)
+    rest = text[len(start) :]
+    end = _keep_end(rest, room - _encoded_len(start))
+    return start + note.format(len(rest) - len(end)) + end
 
 
-def _cut(text: str, budget: int) -> str:
+def _keep_start(text: str, budget: int) -> str:
     """Return a start of `text` whose JSON encoding fits in `budget` bytes.
 
     The result can be empty.
     """
     kept = text
     while kept and _encoded_len(kept) > budget:
-        # Remove more than one character in each step, or a long text needs
-        # many steps.
-        over = _encoded_len(kept) - budget
-        kept = kept[: len(kept) - max(1, over // 6)]
+        kept = kept[: len(kept) - _cut_step(kept, budget)]
     return kept
+
+
+def _keep_end(text: str, budget: int) -> str:
+    """Return an end of `text` whose JSON encoding fits in `budget` bytes.
+
+    The result can be empty.
+    """
+    kept = text
+    while kept and _encoded_len(kept) > budget:
+        kept = kept[_cut_step(kept, budget) :]
+    return kept
+
+
+def _cut_step(text: str, budget: int) -> int:
+    """Return the number of characters to remove from `text` in one step.
+
+    A step of one character makes a long text need many steps.
+    """
+    over = _encoded_len(text) - budget
+    return max(1, over // 6)
 
 
 def clamp_items(items: Sequence[str], budget: int) -> tuple[str, ...]:
