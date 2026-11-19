@@ -18,7 +18,9 @@ setuptools.setup(
     packages=setuptools.find_namespace_packages(include=["clan_destiny*"]),
     # Do not put the marker in `clan_destiny.buildbot`. That namespace is
     # shared, and two packages that install the same file collide.
-    package_data={"clan_destiny.buildbot.evaluator": ["py.typed"]},
+    package_data={
+        "clan_destiny.buildbot.evaluator": ["py.typed", "select.nix.in"]
+    },
     include_package_data=True,
     entry_points={
         "console_scripts": [

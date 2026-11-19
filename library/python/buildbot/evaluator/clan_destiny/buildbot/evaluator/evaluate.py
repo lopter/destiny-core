@@ -9,6 +9,7 @@ nix-eval-jobs does not go into `nixosConfigurations.<machine>`, thus a
 fails, and it has no timeout option, thus a watchdog stops it.
 """
 
+import importlib.resources
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
+import clan_destiny.common.substitute
 import pydantic
 from clan_destiny.buildbot.common import refs
 from clan_destiny.buildbot.vars_gate import gate
@@ -41,6 +43,8 @@ VARS_ATTRIBUTE = "clanDestinyVars"
 #: The attribute of each toplevel that holds the machine names of the
 #: commit.
 MACHINES_ATTRIBUTE = "clanDestinyMachines"
+
+SELECT_TEMPLATE = "select.nix.in"
 
 #: The first line of each run in a log. A log can contain more than one
 #: run of a commit.
@@ -365,35 +369,21 @@ def select_expression(machines: tuple[str, ...], absent_token: str) -> str:
     A machine that `nixosConfigurations` does not have throws
     `absent_message`.
 
-    Nix quotes the line of an error and the lines before and after it.
-    Thus the long body of `getVarsMetadata` is on its own line, away from
-    `mkJob`, and each machine name is on its own line.
-
     The machine names go into a Nix expression without escapes. Only
     `protocol.MachineName` makes this safe: it allows only
     `[a-z][a-z0-9-]*`. Apply the same rule to each other caller.
     """
-    lines = (
-        "c: let",
-        "  mkJob = machine:",
-        "    if !(c ? ${machine}) then throwAbsent machine else",
-        "    let cfg = c.${machine}.config;",
-        "    in cfg.system.build.toplevel // {",
-        f"      {VARS_ATTRIBUTE} = getVarsMetadata cfg;",
-        f"      {MACHINES_ATTRIBUTE} = builtins.attrNames c;",
-        "    };",
-        "  machines = [",
-        *(f'    "{machine}"' for machine in machines),
-        "  ];",
-        "  throwAbsent = machine:",
-        f'    throw "{absent_message(absent_token, "${machine}")}";',
-        "  getVarsMetadata = cfg:",
-        f"    {gate.guarded_metadata('cfg')};",
-        "in builtins.listToAttrs (",
-        "  map (name: { inherit name; value = mkJob name; }) machines",
-        ")",
-    )
-    return "\n".join(lines)
+    values = {
+        "vars_attribute": VARS_ATTRIBUTE,
+        "machines_attribute": MACHINES_ATTRIBUTE,
+        "machines": "\n".join(f'"{machine}"' for machine in machines),
+        "absent_message": absent_message(absent_token, "${machine}"),
+        "vars_metadata": gate.guarded_metadata("cfg"),
+    }
+    package = importlib.resources.files(anchor=__package__)
+    template = package.joinpath(SELECT_TEMPLATE)
+    source = template.read_text()
+    return clan_destiny.common.substitute.all(source, values=values)
 
 
 def source_path(cfg: config.Config, ref: str, commit: str) -> str:

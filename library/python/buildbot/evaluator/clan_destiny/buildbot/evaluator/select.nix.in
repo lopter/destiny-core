@@ -1,0 +1,18 @@
+c: let
+  mkJob = machine:
+    if !(c ? ${machine}) then throwAbsent machine else
+    let cfg = c.${machine}.config;
+    in cfg.system.build.toplevel // {
+      @vars_attribute@ = getVarsMetadata cfg;
+      @machines_attribute@ = builtins.attrNames c;
+    };
+  machines = [
+    @machines@
+  ];
+  throwAbsent = machine:
+    throw "@absent_message@";
+  getVarsMetadata = cfg:
+    @vars_metadata@;
+in builtins.listToAttrs (
+  map (name: { inherit name; value = mkJob name; }) machines
+)
