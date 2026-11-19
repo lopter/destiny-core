@@ -345,18 +345,22 @@ def test_roots_go_with_their_record_and_not_before(
 def test_a_line_that_is_not_json_kills_the_process(
     cfg: config.Config, log_path: Path
 ) -> None:
+    sent = _signals(times=1)
     _popen([b"not json\n"], 0)
     with pytest.raises(evaluate.EvaluationError, match="not JSON"):
         list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+    assert sent == [(_FakeProcess.PID, signal.SIGTERM)]
 
 
 def test_a_record_that_is_json_and_not_a_record_kills_it_too(
     cfg: config.Config, log_path: Path
 ) -> None:
     """Check that a record with no `drvPath` and no `error` is refused."""
+    sent = _signals(times=1)
     _popen([json.dumps({"attr": "x"}).encode() + b"\n"], 0)
     with pytest.raises(evaluate.EvaluationError, match="cannot read"):
         list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+    assert sent == [(_FakeProcess.PID, signal.SIGTERM)]
 
 
 def test_dropping_roots_that_are_gone_is_not_an_error(
