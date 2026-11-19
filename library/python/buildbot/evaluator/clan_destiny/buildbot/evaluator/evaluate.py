@@ -38,6 +38,10 @@ STDERR_TAIL_BYTES = 1536
 #: The attribute of each toplevel that holds the vars metadata.
 VARS_ATTRIBUTE = "clanDestinyVars"
 
+#: The attribute of each toplevel that holds the machine names of the
+#: commit.
+MACHINES_ATTRIBUTE = "clanDestinyMachines"
+
 #: The first line of each run in a log. A log can contain more than one
 #: run of a commit.
 RUN_HEADER = "### clan-destiny-evaluator: "
@@ -343,16 +347,20 @@ def argv(
     ]
 
 
-#: Return the vars metadata of each job as its `extraValue`.
-APPLY_EXPRESSION = f"d: d.{VARS_ATTRIBUTE}"
+#: Return the vars metadata of each job and the machine names of the
+#: commit as the `extraValue` of the job. `models.JobSuccess` reads it.
+APPLY_EXPRESSION = (
+    f"d: {{ vars = d.{VARS_ATTRIBUTE}; machines = d.{MACHINES_ATTRIBUTE}; }}"
+)
 
 
 def select_expression(machines: tuple[str, ...], absent_token: str) -> str:
     """Return the `--select` expression for these machines.
 
-    The expression adds the vars metadata of each machine to its toplevel.
-    `//` keeps `type`, `drvPath` and the outputs, thus the derivation and
-    its path do not change.
+    The expression adds the vars metadata of each machine to its toplevel,
+    and the names of all the machines of the commit. `//` keeps `type`,
+    `drvPath` and the outputs, thus the derivation and its path do not
+    change.
 
     A machine that `nixosConfigurations` does not have throws
     `absent_message`.
@@ -365,13 +373,15 @@ def select_expression(machines: tuple[str, ...], absent_token: str) -> str:
     `protocol.MachineName` makes this safe: it allows only
     `[a-z][a-z0-9-]*`. Apply the same rule to each other caller.
     """
-    extra = f"{{ {VARS_ATTRIBUTE} = getVarsMetadata cfg; }}"
     lines = (
         "c: let",
         "  mkJob = machine:",
         "    if !(c ? ${machine}) then throwAbsent machine else",
         "    let cfg = c.${machine}.config;",
-        f"    in cfg.system.build.toplevel // {extra};",
+        "    in cfg.system.build.toplevel // {",
+        f"      {VARS_ATTRIBUTE} = getVarsMetadata cfg;",
+        f"      {MACHINES_ATTRIBUTE} = builtins.attrNames c;",
+        "    };",
         "  machines = [",
         *(f'    "{machine}"' for machine in machines),
         "  ];",

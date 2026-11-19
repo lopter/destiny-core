@@ -140,6 +140,7 @@ class Handler(socketserver.StreamRequestHandler):
         seen: list[models.Job] = []
         vars_metadata: dict[str, gate.Metadata] = {}
         violations: list[str] = []
+        commit_machines: frozenset[str] = frozenset()
         errors = 0
         fatal = False
         for record in evaluate.run(
@@ -193,6 +194,7 @@ class Handler(socketserver.StreamRequestHandler):
                     )
                 )
                 continue
+            commit_machines = record.commit_machines or commit_machines
             job = models.Job.from_record(commit, record)
             violations += _violations(job, seen)
             seen.append(job)
@@ -253,7 +255,11 @@ class Handler(socketserver.StreamRequestHandler):
                 jobs=len(seen),
                 errors=errors,
                 shared_vars_problems=wire.clamp_items(
-                    conflicts, protocol.MAX_VARS_BYTES
+                    conflicts, protocol.MAX_SHARED_VARS_BYTES
+                ),
+                unrequested_machines=wire.clamp_items(
+                    sorted(commit_machines - set(request.machines)),
+                    protocol.MAX_UNREQUESTED_BYTES,
                 ),
             )
         )
@@ -271,7 +277,7 @@ class Handler(socketserver.StreamRequestHandler):
         Add the metadata of the record to `vars_metadata`, for the check
         across machines. Write the full list of problems to the log.
         """
-        metadata = gate.read_guarded(record.extra_value)
+        metadata = gate.read_guarded(record.vars_metadata)
         if metadata is None:
             return protocol.VarsVerdict.from_error(
                 f"the vars metadata of {machine} did not evaluate: a "

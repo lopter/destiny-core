@@ -339,10 +339,12 @@ def test_each_toplevel_carries_its_vars_metadata(cfg: config.Config) -> None:
     argv = evaluate.argv(cfg, REF, COMMIT, MACHINES, ABSENT_TOKEN)
     select = argv[argv.index("--select") + 1]
     job = (
-        "cfg.system.build.toplevel"
-        f" // {{ {evaluate.VARS_ATTRIBUTE} = getVarsMetadata cfg; }};"
+        "    let cfg = c.${machine}.config;\n"
+        "    in cfg.system.build.toplevel // {\n"
+        f"      {evaluate.VARS_ATTRIBUTE} = getVarsMetadata cfg;\n"
+        f"      {evaluate.MACHINES_ATTRIBUTE} = builtins.attrNames c;\n"
+        "    };\n"
     )
-    assert "let cfg = c.${machine}.config;" in select
     assert job in select
     assert select.count("builtins.tryEval") == 1
     assert argv[argv.index("--apply") + 1] == evaluate.APPLY_EXPRESSION
@@ -356,17 +358,56 @@ def test_an_error_in_a_job_quotes_only_short_lines() -> None:
     """
     lines = evaluate.select_expression(MACHINES, ABSENT_TOKEN).splitlines()
     long = [n for n, line in enumerate(lines) if len(line) > 120]
-    job = [n for n, line in enumerate(lines) if "toplevel" in line]
+    job = [n for n, line in enumerate(lines) if "cfg;" in line]
 
     assert len(long) == 1
     assert "builtins.tryEval" in lines[long[0]]
     assert long[0] - max(job) > 1
 
 
-def test_the_extra_value_is_read_with_the_record() -> None:
-    record = models.parse_record({**_RECORD, "extraValue": {"ok": False}})
+class ExtraValueCase(NamedTuple):
+    extra_value: object
+    vars_metadata: object
+    commit_machines: frozenset[str] | None
+
+
+_EXTRA_VALUE_CASES: dict[str, ExtraValueCase] = {
+    "vars-and-machines": ExtraValueCase(
+        extra_value={"vars": {"ok": False}, "machines": list(MACHINES)},
+        vars_metadata={"ok": False},
+        commit_machines=frozenset(MACHINES),
+    ),
+    "no-extra-value": ExtraValueCase(
+        extra_value=None, vars_metadata=None, commit_machines=None
+    ),
+    "machines-that-are-not-a-list": ExtraValueCase(
+        extra_value={"vars": {"ok": False}, "machines": "nsrv-aaa-shared"},
+        vars_metadata={"ok": False},
+        commit_machines=None,
+    ),
+    "a-name-that-is-not-a-string": ExtraValueCase(
+        extra_value={"vars": {"ok": False}, "machines": ["nsrv-aaa-shared", 1]},
+        vars_metadata={"ok": False},
+        commit_machines=None,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "extra_value, vars_metadata, commit_machines",
+    tuple(_EXTRA_VALUE_CASES.values()),
+    ids=tuple(_EXTRA_VALUE_CASES),
+)
+def test_the_extra_value_gives_the_vars_metadata_and_the_machines(
+    extra_value: object,
+    vars_metadata: object,
+    commit_machines: frozenset[str] | None,
+) -> None:
+    record = models.parse_record({**_RECORD, "extraValue": extra_value})
+
     assert isinstance(record, models.JobSuccess)
-    assert record.extra_value == {"ok": False}
+    assert record.vars_metadata == vars_metadata
+    assert record.commit_machines == commit_machines
 
 
 def test_the_flake_reference_asks_for_every_ref(cfg: config.Config) -> None:

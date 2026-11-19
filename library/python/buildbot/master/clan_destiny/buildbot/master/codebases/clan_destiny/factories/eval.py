@@ -37,6 +37,7 @@ def initialize(
         steps_nix.EvalJobs(
             ref=ref(),
             machines=machines_of(),
+            known_machines=tables.Ownership.names(),
             socket_path=str(services.evaluator_socket_path),
             failed_scheduler=failed_scheduler,
             trigger_prefix=trigger_prefix,

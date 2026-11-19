@@ -50,6 +50,14 @@ def decode_request(line: bytes) -> Request:
 #: of the record use less than 1024 bytes.
 MAX_VARS_BYTES = wire.MAX_LINE_BYTES - 1024
 
+#: The largest encoded size of the machine names in an `evaluate-done`
+#: line.
+MAX_UNREQUESTED_BYTES = 512
+
+#: The largest encoded size of the shared vars problems in an
+#: `evaluate-done` line.
+MAX_SHARED_VARS_BYTES = MAX_VARS_BYTES - MAX_UNREQUESTED_BYTES
+
 
 class VarsVerdict(pydantic.BaseModel):
     """Tell if the vars of one machine are current at the evaluated commit.
@@ -131,6 +139,10 @@ class EvaluateDone(wire.Response):
 
     `shared_vars_problems` lists the shared generators that machines
     define differently. It is a warning and does not stop a machine.
+
+    `unrequested_machines` lists the machines of the commit that the
+    caller did not ask for. The names come from the evaluated commit and
+    nothing checks their form: use them only in a report.
     """
 
     kind: Literal["evaluate-done"] = "evaluate-done"
@@ -139,6 +151,7 @@ class EvaluateDone(wire.Response):
     jobs: int
     errors: int
     shared_vars_problems: tuple[str, ...] = ()
+    unrequested_machines: tuple[str, ...] = ()
 
 
 class Failure(wire.Response):

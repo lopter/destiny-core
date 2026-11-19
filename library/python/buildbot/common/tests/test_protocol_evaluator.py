@@ -232,6 +232,8 @@ def test_a_terminal_message_is_recognised_by_its_kind(
 
 
 def test_fleet_conflicts_on_evaluate_done_fit_one_line() -> None:
+    """The line fits with the longest two lists of `evaluate-done`."""
+    unrequested = [f"nsrv-aaa-added-{index}" for index in range(100)]
     conflicts = [
         f"generator-{index}: the shared generator is defined differently "
         "across machines (a; b), so its files can be current for only one "
@@ -244,16 +246,20 @@ def test_fleet_conflicts_on_evaluate_done_fit_one_line() -> None:
         jobs=8,
         errors=0,
         shared_vars_problems=wire.clamp_items(
-            conflicts, protocol.MAX_VARS_BYTES
+            conflicts, protocol.MAX_SHARED_VARS_BYTES
+        ),
+        unrequested_machines=wire.clamp_items(
+            unrequested, protocol.MAX_UNREQUESTED_BYTES
         ),
     )
+    assert 1 < len(done.shared_vars_problems) < len(conflicts)
+    assert 1 < len(done.unrequested_machines) < len(unrequested)
     assert done.line_fits()
-    assert (
-        protocol.EvaluateDone(
-            commit=COMMIT, source_path=SOURCE, jobs=1, errors=0
-        ).shared_vars_problems
-        == ()
+    empty = protocol.EvaluateDone(
+        commit=COMMIT, source_path=SOURCE, jobs=1, errors=0
     )
+    assert empty.shared_vars_problems == ()
+    assert empty.unrequested_machines == ()
 
 
 def test_a_record_with_no_verdict_is_a_gate_that_did_not_run() -> None:

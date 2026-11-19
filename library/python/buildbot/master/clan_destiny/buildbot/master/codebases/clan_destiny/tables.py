@@ -118,6 +118,11 @@ class Ownership(BaseModel):
                 yield name, machine
 
     @classmethod
+    def names(cls) -> list[str]:
+        """Return the name of each machine of the table, built or not."""
+        return sorted(cls._get(_paths().ownership_path).machines)
+
+    @classmethod
     def machines_by_owner(cls) -> dict[str, tuple[str, ...]]:
         """Return the built machines of each owner.
 

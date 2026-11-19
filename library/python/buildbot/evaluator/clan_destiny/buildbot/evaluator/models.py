@@ -37,13 +37,44 @@ class JobSuccess(_Record):
     needed_builds: tuple[str, ...] = ()
     needed_substitutes: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
-    #: The result of `--apply`: the guarded vars metadata of the machine.
-    #: Only `vars_gate.gate.read_guarded` reads it.
+    #: The result of `--apply`. `vars_metadata` and `commit_machines` read
+    #: it.
     extra_value: object = None
 
     @property
     def out_path(self) -> str | None:
         return self.outputs.get("out")
+
+    @property
+    def vars_metadata(self) -> object:
+        """Return the guarded vars metadata of the machine.
+
+        `vars_gate.gate.read_guarded` reads it.
+        """
+        return self._extra("vars")
+
+    @property
+    def commit_machines(self) -> frozenset[str] | None:
+        """Return the names of all the machines of the commit.
+
+        The names come from the evaluated commit, and nothing checks
+        their form.
+
+        Returns:
+            The names, or None if the record does not have a list of
+            names.
+        """
+        names = self._extra("machines")
+        if not isinstance(names, list):
+            return None
+        if not all(isinstance(name, str) for name in names):
+            return None
+        return frozenset(names)
+
+    def _extra(self, key: str) -> object:
+        if not isinstance(self.extra_value, dict):
+            return None
+        return self.extra_value.get(key)
 
 
 class JobError(_Record):

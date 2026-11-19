@@ -1,9 +1,9 @@
 error:
        … while calling the 'throw' builtin
-         at «string»:11:5:
-           10|   throwAbsent = machine:
-           11|     throw "clan-destiny-evaluator 0123456789abcdef: ${machine} is not in nixosConfigurations";
+         at «string»:14:5:
+           13|   throwAbsent = machine:
+           14|     throw "clan-destiny-evaluator 0123456789abcdef: ${machine} is not in nixosConfigurations";
              |     ^
-           12|   getVarsMetadata = cfg:
+           15|   getVarsMetadata = cfg:
 
        error: clan-destiny-evaluator 0123456789abcdef: wks-aaa-owned is not in nixosConfigurations

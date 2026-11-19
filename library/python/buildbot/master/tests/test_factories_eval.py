@@ -37,6 +37,20 @@ def test_an_unbuilt_machine_is_never_sent_to_a_signer() -> None:
     assert UNBUILT not in factories_eval.machines_of()
 
 
+def test_the_step_knows_the_machines_that_are_not_built() -> None:
+    """A machine of the table is not reported as unknown to the master."""
+    build = factories_eval.initialize(
+        failed_scheduler="trigger-eval-failed",
+        trigger_prefix="trigger-build-",
+        codebase="clan-destiny",
+    )
+    (step,) = build.steps
+
+    known = set(step.kwargs["known_machines"])
+    assert known > set(factories_eval.machines_of())
+    assert UNBUILT in known
+
+
 def test_a_push_evaluates_machines_its_policy_cannot_sign_for() -> None:
     """A push evaluates the machines of other owners and the shared ones.
 

@@ -54,6 +54,8 @@ DRV = f"/nix/store/{'a' * 32}-nixos-system-nsrv-aaa-shared-25.11.drv"
 SOURCE = f"/nix/store/{'b' * 32}-source"
 MACHINE = "nsrv-aaa-shared"
 OWNED = "wks-aaa-owned"
+UNBUILT = "wks-bbb-arm"
+ADDED = "nsrv-ccc-added"
 OUT_LINK = "out-links/result"
 TOPLEVEL = f"/nix/store/{'c' * 32}-nixos-system-nsrv-aaa-shared-25.11"
 COMMIT = "a" * 40
@@ -162,6 +164,7 @@ class TestEvalJobs(harness.StepTestCase):
             steps_nix.EvalJobs(
                 ref=REF,
                 machines=self.eval_machines,
+                known_machines=[*self.eval_machines, UNBUILT],
                 socket_path=EVALUATOR_SOCKET,
                 failed_scheduler=FAILED_SCHEDULER,
                 trigger_prefix=TRIGGER_PREFIX,
@@ -360,6 +363,41 @@ class TestEvalJobs(harness.StepTestCase):
         assert not self.schedulers[FAILED_SCHEDULER].calls
         assert not self.schedulers[f"{TRIGGER_PREFIX}{OWNED}"].calls
         assert len(self.schedulers[f"{TRIGGER_PREFIX}{MACHINE}"].calls) == 1
+
+    def test_a_machine_that_the_master_does_not_know_is_a_warning(
+        self,
+    ) -> None:
+        """A machine of the commit that is not in the table has a log.
+
+        A machine that the master knows and does not build is not in the
+        log.
+        """
+        self.setup_eval_step()
+        self.expect_eval_command(
+            _lines(
+                _job(MACHINE),
+                _job(OWNED),
+                _done(jobs=2, unrequested_machines=(ADDED, UNBUILT)),
+            )
+        )
+        self.expect_outcome(
+            result=results.WARNINGS,
+            state_string=(
+                "2 machine(s) triggered, 0 eval error(s), 1 unknown machine(s)"
+            ),
+        )
+        self.expect_log_file(
+            "unknown",
+            "The evaluated commit has these machines, which this master "
+            "does not know. They were not evaluated and have no build:\n"
+            f"{ADDED}\n"
+            "The machine list of this master is older than the commit. "
+            "Deploy the host of the master from this commit or a newer "
+            "one, then restart the master.",
+        )
+        self.drain(self.run_step())
+        for machine in (MACHINE, OWNED):
+            assert len(self.schedulers[f"{TRIGGER_PREFIX}{machine}"].calls) == 1
 
     def test_an_aggregate_record_is_a_failure_and_not_a_job(self) -> None:
         """The evaluator sends an error with a `drvPath` as an error record."""
@@ -656,7 +694,10 @@ def _absent(machine: str) -> str:
 
 
 def _done(
-    jobs: int, errors: int = 0, shared_vars_problems: tuple[str, ...] = ()
+    jobs: int,
+    errors: int = 0,
+    shared_vars_problems: tuple[str, ...] = (),
+    unrequested_machines: tuple[str, ...] = (),
 ) -> str:
     return (
         evaluator_protocol.EvaluateDone(
@@ -665,6 +706,7 @@ def _done(
             jobs=jobs,
             errors=errors,
             shared_vars_problems=shared_vars_problems,
+            unrequested_machines=unrequested_machines,
         )
         .to_line()
         .decode()

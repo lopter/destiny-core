@@ -66,8 +66,10 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     buildset exists, and fails if a buildset cannot be created.
 
     A machine of `machines` that the commit does not have is a warning,
-    with an `absent` log: the machine list of this master is older than
-    the commit.
+    with an `absent` log. A machine of the commit that is not in
+    `known_machines` is a warning, with an `unknown` log, and has no
+    build. In the two cases, the machine list of this master is older
+    than the commit.
 
     The evaluator stops nix-eval-jobs when its own deadline expires, because
     nix-eval-jobs has no timeout option. Make `client_timeout_sec` longer
@@ -77,6 +79,8 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     Args:
         ref: The git reference to evaluate.
         machines: The machines to evaluate.
+        known_machines: All the machines that this master knows, also
+            those that it does not evaluate.
         socket_path: The socket of the evaluator, on the worker.
         failed_scheduler: The scheduler of the `EvalFailed` builder.
         trigger_prefix: The prefix of the scheduler name of each machine.
@@ -94,6 +98,7 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         self,
         ref: interfaces.IMaybeRenderableType[str],
         machines: Sequence[str],
+        known_machines: Sequence[str],
         socket_path: interfaces.IMaybeRenderableType[str],
         failed_scheduler: str,
         trigger_prefix: str,
@@ -104,6 +109,7 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         self.ref = steps_utils.rendered(ref)
         self.client_timeout_sec = client_timeout_sec
         self.machines = machines
+        self.known_machines = known_machines
         self.socket_path = steps_utils.rendered(socket_path)
         self.failed_scheduler = failed_scheduler
         self.trigger_prefix = trigger_prefix
@@ -123,6 +129,7 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         self._jobs: list[evaluator_protocol.JobRecord] = []
         self._errors: list[evaluator_protocol.JobError] = []
         self._absent: list[str] = []
+        self._unknown: list[str] = []
         self._unreadable: list[str] = []
         self._fatal = False
         self._done = False
@@ -162,6 +169,8 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         )
         if self._absent:
             self.descriptionDone += f", {len(self._absent)} absent machine(s)"
+        if self._unknown:
+            self.descriptionDone += f", {len(self._unknown)} unknown machine(s)"
 
         if self._unscheduled:
             yield self.addCompleteLog(
@@ -210,7 +219,14 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             )
         if self._absent:
             yield self.addCompleteLog("absent", self._absent_report())
-        if self._errors or self._shared_vars_problems or self._absent:
+        if self._unknown:
+            yield self.addCompleteLog("unknown", self._unknown_report())
+        if (
+            self._errors
+            or self._shared_vars_problems
+            or self._absent
+            or self._unknown
+        ):
             return results.WARNINGS
         return results.SUCCESS
 
@@ -233,9 +249,16 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             "The evaluated commit does not have these machines, which this "
             "master asked for:\n"
             f"{machines}\n"
-            "The machine list of this master is older than the commit. "
-            "Deploy the host of the master from this commit or a newer "
-            "one, then restart the master."
+            f"{_OLD_MACHINE_LIST}"
+        )
+
+    def _unknown_report(self) -> str:
+        machines = "\n".join(self._unknown)
+        return (
+            "The evaluated commit has these machines, which this master "
+            "does not know. They were not evaluated and have no build:\n"
+            f"{machines}\n"
+            f"{_OLD_MACHINE_LIST}"
         )
 
     def _consume(self) -> Generator[None, tuple[str, str], None]:
@@ -300,6 +323,9 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
                 self._commit = message.commit
                 self._source = message.source_path
                 self._shared_vars_problems = message.shared_vars_problems
+                self._unknown = sorted(
+                    set(message.unrequested_machines) - set(self.known_machines)
+                )
                 self._done = True
             case _:
                 # The command writes a `failure` on its standard error and
@@ -417,6 +443,14 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
 
     def getResultSummary(self) -> dict[str, str]:
         return {"step": self.descriptionDone}
+
+
+#: The cause and the correction for an `absent` or an `unknown` report.
+_OLD_MACHINE_LIST = (
+    "The machine list of this master is older than the commit. Deploy the "
+    "host of the master from this commit or a newer one, then restart the "
+    "master."
+)
 
 
 def _machine_arguments(machines: Sequence[str]) -> list[str]:

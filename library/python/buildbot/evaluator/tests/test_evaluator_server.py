@@ -32,6 +32,7 @@ COMMIT = "a" * 40
 SOURCE = f"/nix/store/{'1' * 32}-source"
 SHARED = "nsrv-aaa-shared"
 OWNED = "wks-aaa-owned"
+ADDED = "nsrv-ccc-added"
 
 
 def _metadata(**generators: object) -> dict[str, object]:
@@ -52,7 +53,19 @@ def _shared(validation_hash: str | None) -> dict[str, object]:
     }
 
 
-def _success(machine: str, **fields: object) -> models.JobSuccess:
+def _success(
+    machine: str,
+    vars: dict[str, object] | None = None,
+    commit_machines: Sequence[str] = (SHARED, OWNED),
+    **fields: object,
+) -> models.JobSuccess:
+    """Return a successful record.
+
+    Args:
+        vars: The guarded vars metadata. The default is metadata with no
+            generator.
+        commit_machines: The machines of the evaluated commit.
+    """
     payload: dict[str, object] = {
         "attr": machine,
         "attrPath": [machine],
@@ -61,7 +74,10 @@ def _success(machine: str, **fields: object) -> models.JobSuccess:
         "drvPath": _drv(machine),
         "outputs": {"out": _top(machine)},
         "cacheStatus": "notBuilt",
-        "extraValue": _metadata(),
+        "extraValue": {
+            "vars": _metadata() if vars is None else vars,
+            "machines": list(commit_machines),
+        },
     }
     payload.update(fields)
     return models.JobSuccess.model_validate(payload)
@@ -264,7 +280,7 @@ def test_metadata_that_did_not_evaluate_is_no_verdict(
     """
     buffers = _run(
         cfg,
-        [_success(SHARED, extraValue={"ok": False}), _success(OWNED)],
+        [_success(SHARED, vars={"ok": False}), _success(OWNED)],
     )
     messages = buffers.messages()
     jobs = {m.machine: m for m in messages if isinstance(m, protocol.JobRecord)}
@@ -282,8 +298,8 @@ def test_shared_generator_conflicts_arrive_on_evaluate_done(
     buffers = _run(
         cfg,
         [
-            _success(SHARED, extraValue=_metadata(common=_shared(None))),
-            _success(OWNED, extraValue=_metadata(common=_shared("sha256-x"))),
+            _success(SHARED, vars=_metadata(common=_shared(None))),
+            _success(OWNED, vars=_metadata(common=_shared("sha256-x"))),
         ],
     )
     messages = buffers.messages()
@@ -293,6 +309,37 @@ def test_shared_generator_conflicts_arrive_on_evaluate_done(
     assert isinstance(done, protocol.EvaluateDone)
     assert len(done.shared_vars_problems) == 1
     assert "common" in done.shared_vars_problems[0]
+
+
+def test_machines_that_the_caller_did_not_ask_for_arrive_on_evaluate_done(
+    cfg: config.Config,
+) -> None:
+    in_commit = (ADDED, SHARED, OWNED)
+    buffers = _run(
+        cfg,
+        [
+            _success(SHARED, commit_machines=in_commit),
+            _success(OWNED, commit_machines=in_commit),
+        ],
+    )
+    done = buffers.messages()[-1]
+
+    assert isinstance(done, protocol.EvaluateDone)
+    assert done.unrequested_machines == (ADDED,)
+
+
+def test_a_run_with_no_job_reports_no_unrequested_machine(
+    cfg: config.Config,
+) -> None:
+    """Only a job carries the machines of the commit."""
+    error = models.JobError.model_validate(
+        {"attr": SHARED, "error": "error: nope"}
+    )
+    buffers = _run(cfg, [error, evaluate.Absent(machine=OWNED)])
+    done = buffers.messages()[-1]
+
+    assert isinstance(done, protocol.EvaluateDone)
+    assert done.unrequested_machines == ()
 
 
 def test_a_record_the_protocol_refuses_is_never_written(
