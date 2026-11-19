@@ -12,6 +12,7 @@ that did not wake.
 
 import socket
 import types
+import unittest.mock
 from typing import Any, NamedTuple, Self, cast
 
 import pytest
@@ -90,7 +91,9 @@ def test_the_socket_is_bound_to_the_interface_before_it_broadcasts() -> None:
 def test_the_packet_goes_to_the_limited_broadcast_address() -> None:
     """The bind selects the link, so a subnet broadcast is not necessary."""
     fake = _FakeSocket()
-    expect(socket).socket.and_return(fake).once()
+    expect(socket).socket.with_args(
+        socket.AF_INET, socket.SOCK_DGRAM
+    ).and_return(fake).once()
 
     _worker().wake()
 
@@ -123,9 +126,7 @@ def test_the_packet_is_the_sync_bytes_then_the_address_repeated() -> None:
     assert packet == b"\xff" * WOL_SYNC_BYTES + address * WOL_ADDRESS_REPEATS
 
 
-def test_the_wake_is_repeated_until_the_worker_attaches(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_wake_is_repeated_until_the_worker_attaches() -> None:
     """The worker sends a packet each interval, because a packet can be lost.
 
     A packet can also arrive while the host goes into suspend, and then
@@ -133,19 +134,15 @@ def test_the_wake_is_repeated_until_the_worker_attaches(
     """
     clock = task.Clock()
     worker = _worker()
-    monkeypatch.setattr(
-        workers.WolLatentWorker,
-        "master",
-        property(lambda _: types.SimpleNamespace(reactor=clock)),
-    )
-    sent: list[float] = []
-    monkeypatch.setattr(worker, "wake", lambda: sent.append(clock.seconds()))
+    expect(worker).master.and_return(types.SimpleNamespace(reactor=clock))
+    # One packet at the start, then one after each full interval.
+    packets = 3
+    expect(worker).wake.exactly(packets)
 
     outcome: list[Any] = []
     worker.start_instance(build=cast(Any, None)).addBoth(outcome.append)
     for _ in range(int(2.5 * WOL_RESEND_INTERVAL_SEC / WOL_POLL_INTERVAL_SEC)):
         clock.advance(WOL_POLL_INTERVAL_SEC)
-    assert len(sent) == 3
     assert not outcome
 
     worker.conn = cast(Any, object())
@@ -153,18 +150,12 @@ def test_the_wake_is_repeated_until_the_worker_attaches(
     assert outcome == [True]
 
 
-def test_a_host_that_never_attaches_is_a_terminal_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_host_that_never_attaches_is_a_terminal_failure() -> None:
     """Buildbot does not retry `LatentWorkerCannotSubstantiate`."""
     clock = task.Clock()
     worker = _worker()
-    monkeypatch.setattr(
-        workers.WolLatentWorker,
-        "master",
-        property(lambda _: types.SimpleNamespace(reactor=clock)),
-    )
-    monkeypatch.setattr(worker, "wake", lambda: None)
+    expect(worker).master.and_return(types.SimpleNamespace(reactor=clock))
+    expect(worker).wake.and_return(None)
 
     outcome: list[Any] = []
     worker.start_instance(build=cast(Any, None)).addBoth(outcome.append)
@@ -186,6 +177,8 @@ def test_a_worker_that_connects_when_no_build_asks_is_accepted() -> None:
     # `reconfigService` reads the arguments of the constructor.
     worker.build_wait_timeout = worker._config_kwargs["build_wait_timeout"]
     expect(worker)._disconnect.never()
+    # `object()` is not a connection: `attached` of buildbot fails on it,
+    # and then insubstantiates the worker.
     expect(worker).insubstantiate.and_return(defer.succeed(None)).once()
 
     outcome: list[object] = []
@@ -268,25 +261,26 @@ def test_only_an_idle_attached_worker_is_asked_to_answer(
     running = {this, object()} if others else {this}
     worker.state = state
     worker.conn = cast(Any, object())
-    monkeypatch.setattr(
-        workers.WolLatentWorker, "building", property(lambda _: running)
+    expect(worker).building.and_return(running)
+    # dobles cannot double a method on a class, and `substantiate` calls
+    # this one through `super()`.
+    parent = unittest.mock.create_autospec(
+        latent.AbstractLatentWorker.substantiate,
+        return_value=defer.succeed(True),
     )
-    monkeypatch.setattr(
-        latent.AbstractLatentWorker,
-        "substantiate",
-        lambda self, wfb, build: defer.succeed(True),
-    )
-    checked: list[bool] = []
-
-    def check(wfb: Any, build: Any) -> defer.Deferred[bool]:
-        checked.append(True)
-        return defer.succeed(True)
-
-    monkeypatch.setattr(worker, "_substantiate_if_answering", check)
+    monkeypatch.setattr(latent.AbstractLatentWorker, "substantiate", parent)
+    check = expect(worker)._substantiate_if_answering
+    if asked:
+        check.and_return(defer.succeed(True)).once()
+    else:
+        check.never()
 
     outcome: list[bool] = []
     worker.substantiate(cast(Any, this), cast(Any, None)).addCallback(
         outcome.append
     )
     assert outcome == [True]
-    assert bool(checked) is asked
+    if asked:
+        parent.assert_not_called()
+    else:
+        parent.assert_called_once_with(worker, this, None)

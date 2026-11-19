@@ -150,7 +150,7 @@ def test_every_refusal_happens_before_anything_is_signed(
     case: Case, cfg: config.Config
 ) -> None:
     expect(sign).sign.never()
-    _resolves_to(case.resolves_to)
+    _resolves_to(cfg, case.ref, case.resolves_to)
     _recorded(read=case.resolves_to is not None)
     status, response = _handle(
         cfg, _request(case.ref, case.machine, case.toplevel)
@@ -184,8 +184,12 @@ def test_a_disabled_policy_is_refused_and_the_others_still_sign(
     revoked = cfg.select(REF)
     revoked_key = revoked.secret_key_paths[0]
     revoked_key.unlink()
-    expect(sign).sign.once()
-    _resolves_to(COMMIT)
+    expect(sign).sign.with_args(
+        cfg=cfg,
+        policy=cfg.select(OWNED_REF),
+        toplevel=_toplevel_of(OUT_OF_SCOPE),
+    ).once()
+    _resolves_to(cfg, OWNED_REF, COMMIT)
     _recorded(read=True)
 
     _, refused = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
@@ -215,7 +219,7 @@ def test_the_key_files_are_the_selected_rows_and_no_others(
     """
     selected = cfg.select(ref)
     captured = _captured_commands(times=1)
-    _resolves_to(COMMIT)
+    _resolves_to(cfg, ref, COMMIT)
     _recorded(read=True)
     toplevel = _toplevel_of(machine)
     _, response = _handle(cfg, _request(ref, machine, toplevel))
@@ -238,7 +242,7 @@ def test_a_policy_in_rotation_signs_with_both_keys_and_no_third(
     selected = rotating.select(REF)
     assert len(selected.secret_key_paths) == 2
     captured = _captured_commands(times=2)
-    _resolves_to(COMMIT)
+    _resolves_to(rotating, REF, COMMIT)
     _recorded(read=True)
     _, response = _handle(rotating, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
@@ -265,7 +269,7 @@ def test_the_store_signed_in_is_the_one_this_signer_reaches(
     """
     environments: list[dict[str, str]] = []
     captured = _captured_commands(times=1, environments=environments)
-    _resolves_to(COMMIT)
+    _resolves_to(cfg, REF, COMMIT)
     _recorded(read=True)
     _, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
@@ -287,18 +291,30 @@ def test_a_slow_signature_gives_the_time_that_was_left(
     cfg: config.Config,
 ) -> None:
     """The message gives the time left for the key, not the full budget."""
-    expect(subprocess).run.and_raise(
-        subprocess.TimeoutExpired(["nix"], 12)
-    ).once()
+    key_file = Path("/run/secrets/key")
+    time_left_sec = 12.0
+
+    def signs_in_the_time_left(
+        command: Sequence[str], **kwargs: object
+    ) -> bool:
+        return (
+            str(key_file) in command
+            and TOPLEVEL in command
+            and kwargs.get("timeout") == time_left_sec
+        )
+
+    expect(subprocess).run.with_args_validator(
+        signs_in_the_time_left
+    ).and_raise(subprocess.TimeoutExpired(["nix"], time_left_sec)).once()
     with pytest.raises(
         sign.SigningError,
         match=f"the 12 seconds left of {cfg.sign_timeout_sec}",
     ):
         sign._sign_with(
             cfg=cfg,
-            key_file=Path("/run/secrets/key"),
+            key_file=key_file,
             toplevel=TOPLEVEL,
-            timeout_sec=12.0,
+            timeout_sec=time_left_sec,
         )
 
 
@@ -345,14 +361,16 @@ def test_a_moved_reference_that_leaves_the_machine_alone_signs(
     The answer names the commit that the signer resolved.
     """
     captured = _captured_commands(times=1)
-    _resolves_to(MOVED_COMMIT)
+    _resolves_to(cfg, REF, MOVED_COMMIT)
     moved = records.Evaluation(
         commit=MOVED_COMMIT,
         sequence=2,
         source_path=SOURCE,
         toplevels={IN_SCOPE: TOPLEVEL},
     )
-    expect(build_host).read_record.and_return(moved).once()
+    expect(build_host).read_record.with_args(
+        cfg.build_host, MOVED_COMMIT, timeout_sec=cfg.record_timeout_sec
+    ).and_return(moved).once()
     _, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
     assert response.commit == MOVED_COMMIT
@@ -366,7 +384,7 @@ def test_a_request_of_exactly_the_bound_is_read(cfg: config.Config) -> None:
     that the signer decoded the request.
     """
     expect(sign).sign.never()
-    _resolves_to(COMMIT)
+    _resolves_to(cfg, REF, COMMIT)
     _recorded(read=True)
     body = _request(REF, IN_SCOPE, OTHER_TOPLEVEL).rstrip(b"\n")
     padded = body[:-1] + b" " * (wire.MAX_REQUEST_BYTES - len(body)) + b"}"
@@ -382,14 +400,16 @@ def test_a_machine_missing_from_the_record_is_refused(
 ) -> None:
     """Check that the signer refuses a machine with no path in the record."""
     expect(sign).sign.never()
-    _resolves_to(COMMIT)
+    _resolves_to(cfg, REF, COMMIT)
     evaluation = records.Evaluation(
         commit=COMMIT,
         sequence=1,
         source_path=SOURCE,
         toplevels={},
     )
-    expect(build_host).read_record.and_return(evaluation).once()
+    expect(build_host).read_record.with_args(
+        cfg.build_host, COMMIT, timeout_sec=cfg.record_timeout_sec
+    ).and_return(evaluation).once()
     status, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.Failure)
     assert "has not finished yet" in response.error
@@ -470,9 +490,9 @@ def _captured_commands(
             run to this list, in order.
     """
     captured: list[Sequence[str]] = []
-    expect(subprocess).run.with_args_validator(  # noqa: B018
+    expect(subprocess).run.with_args_validator(
         _capture_into(captured, [] if environments is None else environments)
-    ).and_return(_SIGNED).exactly(times).times
+    ).and_return(_SIGNED).exactly(times)
     return captured
 
 
@@ -493,13 +513,17 @@ def _key_file_of(command: Sequence[str]) -> str:
     return command[command.index("--key-file") + 1]
 
 
-def _resolves_to(commit: str | None) -> None:
-    """Expect one resolution of the reference to `commit`, or none."""
+def _resolves_to(cfg: config.Config, ref: str, commit: str | None) -> None:
+    """Expect one resolution of `ref` to `commit`, or none."""
     resolve = expect(refs).resolve
     if commit is None:
         resolve.never()
     else:
-        resolve.and_return(commit).once()
+        resolve.with_args(
+            repository=cfg.repository,
+            ref=ref,
+            timeout_sec=cfg.ls_remote_timeout_sec,
+        ).and_return(commit).once()
 
 
 def _request(ref: str, machine: str, toplevel: str) -> bytes:

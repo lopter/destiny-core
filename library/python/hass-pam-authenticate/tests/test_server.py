@@ -92,9 +92,7 @@ def test_failure_budget(
     # `record_failure` reads the clock once for each failure, and each
     # check reads it once.
     clock_reads = (*failures_at, checked_at, checked_at)
-    expect(time).monotonic.and_return(*clock_reads).exactly(
-        len(clock_reads)
-    ).times
+    expect(time).monotonic.and_return(*clock_reads).exactly(len(clock_reads))
     for _ in failures_at:
         failure_budget.record_failure()
     assert failure_budget.is_exhausted() is exhausted

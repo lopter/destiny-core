@@ -112,15 +112,16 @@ _DISPATCHED: dict[str, DispatchCase] = {
 def test_from_name_and_config_dispatches_on_type(
     case: DispatchCase, tmp_path: Path
 ) -> None:
+    cfg = _cfg(tmp_path)
     if case.needs_ssh_ca:
         # Inside this branch the construction IS required: an SSH-transport
         # job that stopped building its cert client would still satisfy the
         # asserts below, and only the verified call count catches it.
         client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
-        expect(ssh_ca).Client.and_return(client).once()
+        expect(ssh_ca).Client.with_args(cfg.ssh).and_return(client).once()
     else:
         expect(ssh_ca).Client.never()
-    job = BackupJob.from_name_and_config(case.job_name, _cfg(tmp_path))
+    job = BackupJob.from_name_and_config(case.job_name, cfg)
     assert isinstance(job, case.expected_class)
     assert job.name == case.job_name
     assert job.type is case.expected_type

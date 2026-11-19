@@ -266,33 +266,48 @@ def _completed(rc: int, out: str = "", err: str = "") -> subprocess.CompletedPro
     )
 
 
+RESUME_TOKEN = "1-a-b-c"
+
+
+def _is_resume_dryrun(argv: list[str], **kwargs: object) -> bool:
+    return argv == ["zfs", "send", "-nvP", "-t", RESUME_TOKEN]
+
+
 def test_resume_token_pin_accepts_pinned_dataset() -> None:
     dryrun = "incremental tank/backup@a tank/backup@b\nsize 123\n"
-    expect(subprocess).run.and_return(_completed(0, dryrun)).once()
-    zfs.assert_resume_token_targets("1-a-b-c", "tank/backup")  # no raise
+    expect(subprocess).run.with_args_validator(_is_resume_dryrun).and_return(
+        _completed(0, dryrun)
+    ).once()
+    zfs.assert_resume_token_targets(RESUME_TOKEN, "tank/backup")  # no raise
 
 
 def test_resume_token_pin_rejects_other_dataset() -> None:
     dryrun = "full tank/secret@a tank/secret@b\nsize 9\n"
-    expect(subprocess).run.and_return(_completed(0, dryrun)).once()
+    expect(subprocess).run.with_args_validator(_is_resume_dryrun).and_return(
+        _completed(0, dryrun)
+    ).once()
     with pytest.raises(
         zfs.ZfsValidationError, match="does not reference the pinned dataset"
     ):
-        zfs.assert_resume_token_targets("1-a-b-c", "tank/backup")
+        zfs.assert_resume_token_targets(RESUME_TOKEN, "tank/backup")
 
 
 def test_resume_token_pin_rejects_stale_token() -> None:
-    expect(subprocess).run.and_return(_completed(1, "", "no such token")).once()
+    expect(subprocess).run.with_args_validator(_is_resume_dryrun).and_return(
+        _completed(1, "", "no such token")
+    ).once()
     with pytest.raises(
         zfs.ZfsValidationError, match="invalid or stale"
     ):
-        zfs.assert_resume_token_targets("1-a-b-c", "tank/backup")
+        zfs.assert_resume_token_targets(RESUME_TOKEN, "tank/backup")
 
 
 def test_resume_token_pin_rejects_when_dryrun_names_nothing() -> None:
-    expect(subprocess).run.and_return(_completed(0, "size 0\n")).once()
+    expect(subprocess).run.with_args_validator(_is_resume_dryrun).and_return(
+        _completed(0, "size 0\n")
+    ).once()
     with pytest.raises(zfs.ZfsValidationError):
-        zfs.assert_resume_token_targets("1-a-b-c", "tank/backup")
+        zfs.assert_resume_token_targets(RESUME_TOKEN, "tank/backup")
 
 
 @pytest.mark.parametrize(

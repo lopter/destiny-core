@@ -10,6 +10,7 @@ Most tests replace `add_root` with a plain symlink.
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -43,8 +44,7 @@ def _symlink_roots(*, roots: int) -> None:
     def add_root(link: Path, toplevel: str) -> None:
         link.symlink_to(toplevel)
 
-    added = expect(gcroots).add_root.and_return_result_of(add_root)
-    added.exactly(roots).times  # noqa: B018
+    expect(gcroots).add_root.and_return_result_of(add_root).exactly(roots)
 
 
 def _toplevel(suffix: str) -> str:
@@ -171,10 +171,28 @@ def test_a_directory_that_cannot_be_locked_is_an_error(
 
 
 def test_a_failed_link_is_an_error(tmp_path: Path) -> None:
+    link = tmp_path / "1"
+    toplevel = _toplevel("a")
     failed = subprocess.CompletedProcess(
         args=[], returncode=1, stderr="path is not valid\n"
     )
-    expect(subprocess).run.and_return(failed).once()
+    expect(subprocess).run.with_args_validator(
+        _is_add_root(link=link, toplevel=toplevel)
+    ).and_return(failed).once()
 
     with pytest.raises(gcroots.GcRootError, match="path is not valid"):
-        gcroots.add_root(tmp_path / "1", _toplevel("a"))
+        gcroots.add_root(link, toplevel)
+
+
+def _is_add_root(*, link: Path, toplevel: str) -> Callable[..., bool]:
+    """Return a validator that accepts `nix-store` that makes `link` a root
+    for `toplevel`."""
+
+    def validator(argv: list[str], **kwargs: object) -> bool:
+        return argv[:1] == ["nix-store"] and argv[-3:] == [
+            "--add-root",
+            str(link),
+            toplevel,
+        ]
+
+    return validator

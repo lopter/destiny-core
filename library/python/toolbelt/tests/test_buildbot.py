@@ -103,8 +103,7 @@ def test_repair_signatures(
 
     # One `nix path-info` per read, and one `nix store copy-sigs` if copies.
     times = len(reads) + int(copies)
-    run_expectation = expect(subprocess).run.and_return_result_of(run)
-    run_expectation.exactly(times).times  # noqa: B018
+    expect(subprocess).run.and_return_result_of(run).exactly(times)
 
     result = CliRunner().invoke(
         toolbelt.main,

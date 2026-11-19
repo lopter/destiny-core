@@ -29,7 +29,7 @@ def _capture_sent(result: BackupResult | None, subject: str) -> str:
     message string handed to sendmail (the actually-sent bytes)."""
     sent: list[str] = []
     smtp = InstanceDouble("smtplib.SMTP")
-    expect(smtplib).SMTP.and_return(smtp).once()
+    expect(smtplib).SMTP.with_args("localhost").and_return(smtp).once()
 
     def capture(from_addr: str, to_addr: str, msg: str) -> dict[str, object]:
         sent.append(msg)

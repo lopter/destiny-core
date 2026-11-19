@@ -35,18 +35,21 @@ MESSAGE = "a commit message"
 def _git_describes_no_commit() -> None:
     """Fail a test that runs `describe` or `files_of` and does not expect it.
 
-    A test that runs them calls `_expect_git_calls` again: the most recent
-    expectation gets the calls.
+    A test that runs them calls `_expect_git_calls`: an expectation with
+    the commit gets the calls for that commit.
     """
-    _expect_git_calls(times=0)
+    expect(git).describe.never()
+    expect(git).files_of.never()
 
 
-def _expect_git_calls(times: int) -> None:
-    """Replace the git commands of `describe` and `files_of`."""
-    describe = expect(git).describe.and_return((AUTHOR, MESSAGE))
-    describe.exactly(times).times  # noqa: B018
-    files_of = expect(git).files_of.and_return(["flake.nix"])
-    files_of.exactly(times).times  # noqa: B018
+def _expect_git_calls(times: int, commit: str) -> None:
+    """Replace the git commands of `describe` and `files_of` for `commit`."""
+    expect(git).describe.with_args(commit).and_return(
+        (AUTHOR, MESSAGE)
+    ).exactly(times)
+    expect(git).files_of.with_args(commit).and_return(["flake.nix"]).exactly(
+        times
+    )
 
 
 class PortCase(NamedTuple):
@@ -160,7 +163,7 @@ _UPDATE_CASES: dict[str, UpdateCase] = {
     [pytest.param(case, id=name) for name, case in _UPDATE_CASES.items()],
 )
 def test_what_one_hook_line_becomes(case: UpdateCase) -> None:
-    _expect_git_calls(times=case.git_calls)
+    _expect_git_calls(times=case.git_calls, commit=case.update.new)
     changes = case.update.to_changes(REPOSITORY, PROJECT)
 
     if not case.sent:
@@ -176,7 +179,7 @@ def test_what_one_hook_line_becomes(case: UpdateCase) -> None:
 
 
 def test_a_branch_names_the_tip_commit_s_author() -> None:
-    _expect_git_calls(times=1)
+    _expect_git_calls(times=1, commit=NEW)
     (change,) = git.Update(old=OLD, new=NEW, ref="refs/heads/wip").to_changes(
         REPOSITORY, PROJECT
     )
@@ -233,7 +236,7 @@ def test_which_lines_of_standard_input_become_changes(
     stdin: str, branches: list[str], git_calls: int
 ) -> None:
     """Check which input lines give a change, through `to_changes`."""
-    _expect_git_calls(times=git_calls)
+    _expect_git_calls(times=git_calls, commit=NEW)
     changes = list(git.read_changes(io.StringIO(stdin), REPOSITORY, PROJECT))
 
     assert [change["branch"] for change in changes] == branches
@@ -368,7 +371,7 @@ def test_main_sends_with_the_password_of_the_file(tmp_path: Path) -> None:
     path = tmp_path / "password"
     path.write_text("secret\n")
     sent: list[dict[str, Any]] = []
-    _expect_git_calls(times=1)
+    _expect_git_calls(times=1, commit=NEW)
     expect(git).send.and_return_result_of(
         lambda **kwargs: sent.append(kwargs)
     ).once()

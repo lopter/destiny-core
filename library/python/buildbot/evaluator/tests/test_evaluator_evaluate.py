@@ -159,9 +159,7 @@ def _signals(times: int) -> list[tuple[int, int]]:
     def kill_group(pid: int, number: int) -> None:
         sent.append((pid, number))
 
-    expect(evaluate).kill_group.and_return_result_of(  # noqa: B018
-        kill_group
-    ).exactly(times).times
+    expect(evaluate).kill_group.and_return_result_of(kill_group).exactly(times)
     return sent
 
 
@@ -266,7 +264,9 @@ def test_only_the_error_of_this_run_for_its_machine_is_an_absent_machine(
     cfg: config.Config, log_path: Path, error: str, fatal: bool, absent: bool
 ) -> None:
     record = {"attr": MACHINES[1], "error": error, "fatal": fatal}
-    expect(secrets).token_hex.and_return(ABSENT_TOKEN).once()
+    expect(secrets).token_hex.with_args(evaluate.ABSENT_TOKEN_BYTES).and_return(
+        ABSENT_TOKEN
+    ).once()
     _popen([json.dumps(record).encode() + b"\n"], 0)
 
     produced = list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))

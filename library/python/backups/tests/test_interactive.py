@@ -33,6 +33,7 @@ from clan_destiny.backups.job import RsyncBackupJob
 
 FQDN = "client.kalessin.fr"
 OTHER = "other.kalessin.fr"
+SHELL = "/test/bin/shell"
 
 
 def test_rendered_dump_uses_expandable_cert(tmp_path: Path) -> None:
@@ -88,7 +89,7 @@ def _render_both(tmp_path: Path) -> dict[str, str]:
     # render writes BOTH scripts, so the stub is set up exactly once (dobles
     # replaces ssh_ca.Client for the test, so re-stubbing it would fail).
     client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
-    expect(ssh_ca).Client.and_return(client).once()
+    expect(ssh_ca).Client.with_args(ssh_config).and_return(client).once()
     job = RsyncBackupJob("j", _rsync_job(), ssh_config)
     dest = tmp_path / "scripts"
     dest.mkdir()
@@ -192,7 +193,9 @@ def test_command_refuses(case: RejectCase, tmp_path: Path) -> None:
         assert fragment in result.output
 
 
-def test_interactive_renders_scripts_for_a_local_job(tmp_path: Path) -> None:
+def test_interactive_renders_scripts_for_a_local_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # The positive counterpart: a job this host owns still gets its scripts.
     # `interactive` ends in os.execvp, which would replace the test process,
     # and it chdirs into the temp dir it just made; double both. `expect`,
@@ -200,9 +203,10 @@ def test_interactive_renders_scripts_for_a_local_job(tmp_path: Path) -> None:
     client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
     # `from_name_and_config` builds the rsync job, whose cert client this
     # replaces; rendering never uses it, but it must still be constructed.
-    expect(ssh_ca).Client.and_return(client).once()
-    expect(os).chdir.once()
-    expect(os).execvp.once()
+    expect(ssh_ca).Client.with_args(_ssh(tmp_path)).and_return(client).once()
+    expect(os).chdir.with_args_validator(_is_script_dir).once()
+    monkeypatch.setenv("SHELL", SHELL)
+    expect(os).execvp.with_args(SHELL, [SHELL]).once()
 
     result = _run(tmp_path, ("interactive", "mine"))
 
@@ -221,9 +225,11 @@ def test_issue_cert_mints_for_a_local_job(tmp_path: Path) -> None:
     client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
     # Twice: once inside the rsync job `from_name_and_config` builds, and once
     # by the command itself to mint the cert.
-    expect(ssh_ca).Client.and_return(client).twice()
+    expect(ssh_ca).Client.with_args(_ssh(tmp_path)).and_return(client).twice()
     # issue_cert is a context manager yielding the signed cert's path.
-    expect(client).issue_cert.and_return(contextlib.nullcontext(cert)).once()
+    expect(client).issue_cert.with_args(id="interactive-mine").and_return(
+        contextlib.nullcontext(cert)
+    ).once()
     out_dir = tmp_path / "run"
 
     result = _run(
@@ -236,6 +242,10 @@ def test_issue_cert_mints_for_a_local_job(tmp_path: Path) -> None:
     # stdout is exactly the path, which the rendered scripts read as $CERT.
     assert result.output.strip() == str(dest)
     assert dest.is_file()
+
+
+def _is_script_dir(path: Path) -> bool:
+    return all((path / name).is_file() for name in ("dump.sh", "restore.sh"))
 
 
 def _rendered_dir(output: str) -> Path:

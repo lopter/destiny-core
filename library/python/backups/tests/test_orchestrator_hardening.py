@@ -11,6 +11,7 @@ are AR-2§2.9 orchestrator hardening, so the tests stay together here.
 """
 
 import contextlib
+import itertools
 import os
 import socket
 import subprocess
@@ -18,7 +19,7 @@ import tempfile
 
 import pytest
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dobles import expect  # type: ignore[import-untyped]
 from pathlib import Path
 
@@ -93,17 +94,33 @@ def ctl_dir(sweep_case: str) -> Path:
 
 
 @pytest.fixture
-def ssh_probe(sweep_case: str) -> None:
+def ssh_probe(sweep_case: str, ctl_dir: Path) -> None:
+    ctl_socket = ctl_dir / SshChannel._SOCKET_NAME
+    check = _is_ssh_control(ctl_socket=ctl_socket, op="check")
+    exit_ = _is_ssh_control(ctl_socket=ctl_socket, op="exit")
     if sweep_case == "dead-master":
         # `ssh -O check` non-zero => dead master => `-O exit` + rmtree.
-        expect(subprocess).call.and_return(1).twice()
+        expect(subprocess).call.with_args_validator(check).and_return(1).once()
+        expect(subprocess).call.with_args_validator(exit_).and_return(1).once()
     elif sweep_case == "live-master":
         # `ssh -O check` 0 => alive (a concurrent run) => left untouched.
-        expect(subprocess).call.and_return(0).once()
+        expect(subprocess).call.with_args_validator(check).and_return(0).once()
     else:
         # A socketless dir (mid-setup or a pre-socket crash) is not a live
         # credential, so the sweep never even probes it with `ssh -O check`.
         expect(subprocess).call.never()
+
+
+def _is_ssh_control(*, ctl_socket: Path, op: str) -> Callable[..., bool]:
+    def is_ssh_control(argv: list[str], **kwargs: object) -> bool:
+        pairs = tuple(itertools.pairwise(argv))
+        return (
+            argv[:1] == ["ssh"]
+            and ("-S", str(ctl_socket)) in pairs
+            and ("-O", op) in pairs
+        )
+
+    return is_ssh_control
 
 
 @pytest.fixture

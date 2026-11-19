@@ -224,9 +224,14 @@ def test_a_failure_is_never_read_as_no_record(
 def test_a_transport_failure_is_an_error(
     failure: Exception,
 ) -> None:
-    expect(build_host).run_bounded.and_raise(failure).once()
+    timeout_sec = 5
+    expect(build_host).run_bounded.with_args(
+        HOST.ssh_command(store.READ_RECORD, COMMIT),
+        timeout_sec=timeout_sec,
+        max_stdout=store.MAX_RECORD_BYTES,
+    ).and_raise(failure).once()
     with pytest.raises(build_host.Error) as caught:
-        build_host.read_record(HOST, COMMIT, timeout_sec=5)
+        build_host.read_record(HOST, COMMIT, timeout_sec=timeout_sec)
     assert HOST.host in str(caught.value)
 
 

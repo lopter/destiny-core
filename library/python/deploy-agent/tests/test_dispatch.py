@@ -37,6 +37,7 @@ OTHER_MACHINE = "wks-aaa-owned"
 OWNER_KEY = "clan-user-aaa-1"
 OWNER_POLICY = "user-aaa"
 HASH = "0" * 32
+ACTIVATION_UNIT = f"clan-destiny-deploy-{MACHINE}"
 
 #: The operations that the builder key and the master key allow.
 BUILDER_KEY = frozenset(
@@ -97,12 +98,18 @@ def _line(payload: dict[str, Any]) -> bytes:
 
 
 def _on_stdin(line: bytes) -> None:
-    expect(sys.stdin.buffer).readline.and_return(line).once()
+    size = protocol.MAX_REQUEST_BYTES + 1
+    expect(sys.stdin.buffer).readline.with_args(size).and_return(line).once()
 
 
-def _verifies(signers: frozenset[str]) -> None:
-    """Make the provenance checks pass, with `signers` as the signers."""
-    expect(provenance).verify_for_machine.and_return(signers).once()
+def _verifies(
+    cfg: config.Config, machine: str, toplevel: str, signers: frozenset[str]
+) -> None:
+    """Make the provenance checks of `toplevel` for `machine` pass, with
+    `signers` as the signers."""
+    expect(provenance).verify_for_machine.with_args(
+        cfg, machine, toplevel
+    ).and_return(signers).once()
 
 
 def _symlinks_a_root() -> None:
@@ -183,7 +190,12 @@ def test_register_root_pins_under_the_named_machines_policy(
     """
     toplevel = _toplevel(OTHER_MACHINE)
     _on_stdin(_request("register-root", OTHER_MACHINE, toplevel))
-    _verifies(frozenset({OWNER_KEY}))
+    _verifies(
+        cfg=cfg,
+        machine=OTHER_MACHINE,
+        toplevel=toplevel,
+        signers=frozenset({OWNER_KEY}),
+    )
     _symlinks_a_root()
 
     dispatch.handle(cfg, BUILDER_KEY)
@@ -278,10 +290,16 @@ def test_a_second_deployment_is_refused(
     """
     toplevel = _toplevel(MACHINE)
     _on_stdin(_deploy_request(toplevel))
-    expect(activate).realise.and_return(None).once()
-    expect(provenance).verify.and_return(frozenset({"clan-admin-1"})).once()
-    expect(activate).read_generation_label.and_return("25.11").once()
-    expect(activate).unit_is_running.and_return(True).once()
+    expect(activate).realise.with_args(cfg, toplevel).and_return(None).once()
+    expect(provenance).verify.with_args(cfg, toplevel).and_return(
+        frozenset({"clan-admin-1"})
+    ).once()
+    expect(activate).read_generation_label.with_args(toplevel).and_return(
+        "25.11"
+    ).once()
+    expect(activate).unit_is_running.with_args(ACTIVATION_UNIT).and_return(
+        True
+    ).once()
     expect(activate).run_unit.never()
 
     with pytest.raises(SystemExit):
@@ -309,16 +327,26 @@ def test_a_deployment_waits_for_an_earlier_unit_to_finish(
     _on_stdin(_deploy_request(toplevel))
     polls = (True, True, False)
     # One sleep between two polls.
-    sleep = expect(time).sleep.and_return(None)
-    sleep.exactly(len(polls) - 1).times  # noqa: B018
+    expect(time).sleep.with_args(activate._POLL_SEC).and_return(None).exactly(
+        len(polls) - 1
+    )
     running = iter(polls)
-    expect(activate).unit_is_running.and_return_result_of(  # noqa: B018
-        lambda unit: next(running)
-    ).exactly(len(polls)).times
-    expect(activate).realise.and_return(None).once()
-    expect(provenance).verify.and_return(frozenset({"clan-admin-1"})).once()
-    expect(activate).read_generation_label.and_return("25.11").once()
-    expect(activate).run_unit.and_return(0).once()
+    expect(activate).unit_is_running.with_args(
+        ACTIVATION_UNIT
+    ).and_return_result_of(lambda unit: next(running)).exactly(len(polls))
+    expect(activate).realise.with_args(cfg, toplevel).and_return(None).once()
+    expect(provenance).verify.with_args(cfg, toplevel).and_return(
+        frozenset({"clan-admin-1"})
+    ).once()
+    expect(activate).read_generation_label.with_args(toplevel).and_return(
+        "25.11"
+    ).once()
+    runs_the_activation = fixtures.is_activation_unit(
+        unit=ACTIVATION_UNIT, toplevel=toplevel, action=protocol.Action.SWITCH
+    )
+    expect(activate).run_unit.with_args_validator(
+        runs_the_activation
+    ).and_return(0).once()
     expect(activate).current_generation.and_return(43).once()
 
     dispatch.handle(cfg, MASTER_KEY)
@@ -367,7 +395,10 @@ def test_add_signatures_adds_what_verifies_and_reports_the_rest(
     expect(signatures).read_closure.with_args(toplevel).and_return(
         closure
     ).once()
-    expect(signatures).check.and_return("does not verify").once()
+    keys = signatures.public_keys(cfg.integrity_public_keys())
+    expect(signatures).check.with_args(
+        closure[UNIT], ADMIN_SIG, keys
+    ).and_return("does not verify").once()
     expect(signatures).add.with_args(closure, {}).and_return(0).once()
 
     dispatch.handle(cfg, BUILDER_KEY)
@@ -455,7 +486,7 @@ def test_add_signatures_refuses_a_request_whole(
     if closure is None:
         read.never()
     else:
-        read.and_return(closure).once()
+        read.with_args(toplevel).and_return(closure).once()
     expect(signatures).add.never()
 
     with pytest.raises(SystemExit):

@@ -32,6 +32,7 @@ COMMIT = "a" * 40
 SOURCE = f"/nix/store/{'1' * 32}-source"
 SHARED = "nsrv-aaa-shared"
 OWNED = "wks-aaa-owned"
+MACHINES = (SHARED, OWNED)
 ADDED = "nsrv-ccc-added"
 INSTALLER = "nixos-installer-x86_64-linux"
 
@@ -420,7 +421,9 @@ def test_a_failed_root_pruning_still_prunes_the_logs(
     for commit in unrecorded:
         (logs / f"{commit}.log").write_text("old\n")
     denied = PermissionError(13, "Permission denied", str(cfg.gc_roots_dir))
-    expect(evaluate).prune_gc_roots.and_raise(denied).once()
+    expect(evaluate).prune_gc_roots.with_args(cfg, {COMMIT}).and_raise(
+        denied
+    ).once()
 
     _run(cfg, [_success(SHARED)])
 
@@ -517,23 +520,41 @@ def _run(
     ) -> Iterator[str]:
         return iter((problems or {}).get(machine, []))
 
-    expect(gate).check_machine.and_return_result_of(  # noqa: B018
-        check_machine
-    ).exactly(checks).times
+    expect(gate).check_machine.and_return_result_of(check_machine).exactly(
+        checks
+    )
+
+    def is_this_request(
+        given: config.Config,
+        ref: str,
+        commit: str,
+        machines: Sequence[str],
+        log_path: Path,
+    ) -> bool:
+        return (given, ref, commit) == (cfg, REF, COMMIT) and tuple(
+            machines
+        ) == MACHINES
 
     def run(
         *args: object, **kwargs: object
     ) -> Iterator[models.JobSuccess | models.JobError | evaluate.Absent]:
         return iter(stream)
 
+    resolve = expect(refs).resolve.with_args(
+        repository=cfg.repository,
+        ref=REF,
+        timeout_sec=cfg.ls_remote_timeout_sec,
+    )
+    list_heads = expect(refs).list_heads.with_args(
+        repository=cfg.repository, timeout_sec=cfg.ls_remote_timeout_sec
+    )
+    source_path = expect(evaluate).source_path.with_args(cfg, REF, COMMIT)
+    evaluation = expect(evaluate).run.with_args_validator(is_this_request)
     calls = 0 if refused else 1
-    for expectation in (
-        expect(refs).resolve.and_return(COMMIT),
-        expect(refs).list_heads.and_return(heads or {REF}),
-        expect(evaluate).source_path.and_return(SOURCE),
-        expect(evaluate).run.and_return_result_of(run),
-    ):
-        expectation.exactly(calls).times  # noqa: B018
+    resolve.and_return(COMMIT).exactly(calls)
+    list_heads.and_return(heads or {REF}).exactly(calls)
+    source_path.and_return(SOURCE).exactly(calls)
+    evaluation.and_return_result_of(run).exactly(calls)
 
     handler = server.Handler.__new__(server.Handler)
     handler.config = cfg
@@ -543,7 +564,7 @@ def _run(
     )
     handler.eval_log_dir = cfg.state_dir / "logs"
     request = protocol.EvaluateRequest(
-        op=protocol.Operation.EVALUATE, ref=REF, machines=(SHARED, OWNED)
+        op=protocol.Operation.EVALUATE, ref=REF, machines=MACHINES
     )
     written = io.BytesIO() if wfile is None else wfile
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)

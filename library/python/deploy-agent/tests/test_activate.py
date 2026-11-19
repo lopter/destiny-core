@@ -19,6 +19,8 @@ from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.deploy_agent import activate, config, protocol
 
+from . import fixtures
+
 DATA = Path(__file__).parent / "data"
 
 
@@ -81,6 +83,10 @@ def test_locked_refuses_a_lock_file_it_cannot_open(tmp_path: Path) -> None:
 TOPLEVEL = f"/nix/store/{'0' * 32}-nixos-system-nsrv-aaa-shared-25.11"
 #: The `unprivileged_home` of the fixture policy.
 HOME = "/var/cache/clan-destiny-deploy"
+#: The `unprivileged_user` of the fixture policy.
+USER = "clan-destiny-deploy"
+#: The activation unit of the machine of the fixture policy.
+ACTIVATION_UNIT = "clan-destiny-deploy-nsrv-aaa-shared"
 
 
 @pytest.mark.parametrize(
@@ -115,9 +121,18 @@ def test_the_unit_sets_the_profile_then_boots_then_switches(
 
 
 def test_a_failed_unit_is_an_activation_error(cfg: config.Config) -> None:
-    expect(activate).read_generation_label.and_return("25.11").once()
-    expect(activate).unit_is_running.and_return(False).once()
-    expect(activate).run_unit.and_return(4).once()
+    expect(activate).read_generation_label.with_args(TOPLEVEL).and_return(
+        "25.11"
+    ).once()
+    expect(activate).unit_is_running.with_args(ACTIVATION_UNIT).and_return(
+        False
+    ).once()
+    runs_the_activation = fixtures.is_activation_unit(
+        unit=ACTIVATION_UNIT, toplevel=TOPLEVEL, action=protocol.Action.SWITCH
+    )
+    expect(activate).run_unit.with_args_validator(
+        runs_the_activation
+    ).and_return(4).once()
     expect(activate).current_generation.never()
 
     with pytest.raises(activate.ActivationError, match="exited 4"):
@@ -157,10 +172,22 @@ def test_a_failed_start_of_the_realise_is_an_activation_error(
     cfg: config.Config, error: OSError, message: str
 ) -> None:
     assert str(cfg.unprivileged_home) == HOME
-    expect(subprocess).run.and_raise(error).once()
+    expect(subprocess).run.with_args_validator(_is_realise).and_raise(
+        error
+    ).once()
 
     with pytest.raises(activate.ActivationError, match=message):
         activate.realise(cfg, TOPLEVEL)
+
+
+def _is_realise(argv: list[str], **kwargs: object) -> bool:
+    """Accept `nix-store --realise` of `TOPLEVEL`, as `USER` in `HOME`."""
+    return (
+        argv[:2] == ["nix-store", "--realise"]
+        and argv[-1:] == [TOPLEVEL]
+        and kwargs.get("user") == USER
+        and kwargs.get("cwd") == Path(HOME)
+    )
 
 
 def _recorder(path: Path, log: Path) -> None:

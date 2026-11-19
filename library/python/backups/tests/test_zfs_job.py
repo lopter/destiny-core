@@ -41,8 +41,9 @@ def _ssh_config(tmp_path: Path) -> config.SSH:
 def _zfs_job(
     tmp_path: Path, direction: BackupDirection
 ) -> job_mod.ZfsBackupJob:
+    ssh_config = _ssh_config(tmp_path)
     # No OpenBao login: stub the cert client out of construction.
-    expect(ssh_ca).Client.and_return(object()).once()
+    expect(ssh_ca).Client.with_args(ssh_config).and_return(object()).once()
     job_cfg = config.BackupJob(
         type=config.BackupType.ZFS,
         direction=direction,
@@ -54,7 +55,7 @@ def _zfs_job(
     return job_mod.ZfsBackupJob(
         "j",
         job_cfg,
-        _ssh_config(tmp_path),
+        ssh_config,
         fqdn="me.test",
         sync_snap_prefix="clan-destiny-backups:",
     )

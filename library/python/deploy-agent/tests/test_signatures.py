@@ -239,16 +239,25 @@ def _completed(
     )
 
 
-def test_add_runs_copy_sigs_with_the_paths_on_standard_input() -> None:
-    def is_copy_sigs(argv: list[str], **kwargs: object) -> bool:
-        return (
-            argv[:3] == ["nix", "store", "copy-sigs"]
-            and argv[-1] == "--stdin"
-            and argv[4].startswith("file://")
-            and kwargs["input"] == f"{PATH}\n"
-        )
+def _is_copy_sigs(argv: list[str], **kwargs: object) -> bool:
+    return (
+        argv[:3] == ["nix", "store", "copy-sigs"]
+        and argv[-1] == "--stdin"
+        and argv[4].startswith("file://")
+        and kwargs["input"] == f"{PATH}\n"
+    )
 
-    expect(subprocess).run.with_args_validator(is_copy_sigs).and_return(
+
+def _is_path_info(argv: list[str], **kwargs: object) -> bool:
+    return (
+        argv[:2] == ["nix", "path-info"]
+        and argv[-1] == PATH
+        and "--store" not in argv
+    )
+
+
+def test_add_runs_copy_sigs_with_the_paths_on_standard_input() -> None:
+    expect(subprocess).run.with_args_validator(_is_copy_sigs).and_return(
         _completed(0)
     ).once()
 
@@ -262,7 +271,9 @@ def test_add_does_not_run_nix_for_signatures_the_copy_has() -> None:
 
 
 def test_a_copy_sigs_failure_is_an_error() -> None:
-    expect(subprocess).run.and_return(_completed(1, stderr="boom")).once()
+    expect(subprocess).run.with_args_validator(_is_copy_sigs).and_return(
+        _completed(1, stderr="boom")
+    ).once()
 
     with pytest.raises(signatures.SignatureError, match="boom"):
         signatures.add({PATH: UNSIGNED}, {PATH: (SIGNATURE,)})
@@ -270,13 +281,7 @@ def test_a_copy_sigs_failure_is_an_error() -> None:
 
 def test_read_closure_reads_the_local_store() -> None:
     payload = (DATA / "path-info-test-signed.json").read_text()
-
-    def is_path_info(argv: list[str], **kwargs: object) -> bool:
-        return argv[:2] == ["nix", "path-info"] and argv[-1] == PATH and (
-            "--store" not in argv
-        )
-
-    expect(subprocess).run.with_args_validator(is_path_info).and_return(
+    expect(subprocess).run.with_args_validator(_is_path_info).and_return(
         _completed(0, stdout=payload)
     ).once()
 
@@ -284,7 +289,9 @@ def test_read_closure_reads_the_local_store() -> None:
 
 
 def test_read_closure_refuses_an_output_without_the_toplevel() -> None:
-    expect(subprocess).run.and_return(_completed(0, stdout="{}")).once()
+    expect(subprocess).run.with_args_validator(_is_path_info).and_return(
+        _completed(0, stdout="{}")
+    ).once()
 
     with pytest.raises(signatures.SignatureError, match="reported nothing"):
         signatures.read_closure(PATH)

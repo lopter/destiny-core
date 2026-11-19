@@ -131,40 +131,42 @@ def arrange_rejection(
 ) -> None:
     """Stub the one collaborator (or tamper the env) that fires `reject_case`."""
     _, env = world
+    user_auth = Path(env["SSH_USER_AUTH"])
+    remote_path = Path("/d")
     if reject_case == "non-ed25519":
-        expect(auth_info).parse.and_raise(
+        expect(auth_info).parse.with_args(user_auth).and_raise(
             auth_info.InvalidAuthInfo("nope")
         ).once()
     elif reject_case == "foreign-ca":
-        expect(auth_info).parse.and_return(
+        expect(auth_info).parse.with_args(user_auth).and_return(
             auth_info.CertAuthInfo(HOST_BODY, "WRONGCA")
         ).once()
     elif reject_case == "unknown-host-key":
-        expect(auth_info).parse.and_return(
+        expect(auth_info).parse.with_args(user_auth).and_return(
             auth_info.CertAuthInfo("UNKNOWN", CA_BODY)
         ).once()
     elif reject_case == "undecodable-request":
         env["SSH_ORIGINAL_COMMAND"] = "garbage-marker --server -loge. . /d"
-        expect(auth_info).parse.and_return(GOOD).once()
+        expect(auth_info).parse.with_args(user_auth).and_return(GOOD).once()
     elif reject_case == "unmounted-remote-path":
-        expect(auth_info).parse.and_return(GOOD).once()
-        expect(command_mod)._check_path_health.and_return(
-            utils.PathHealth.NOT_MOUNTED
-        ).once()
+        expect(auth_info).parse.with_args(user_auth).and_return(GOOD).once()
+        expect(command_mod)._check_path_health.with_args(
+            remote_path
+        ).and_return(utils.PathHealth.NOT_MOUNTED).once()
     elif reject_case == "missing-remote-path":
-        expect(auth_info).parse.and_return(GOOD).once()
-        expect(command_mod)._check_path_health.and_return(
-            utils.PathHealth.MISSING
-        ).once()
+        expect(auth_info).parse.with_args(user_auth).and_return(GOOD).once()
+        expect(command_mod)._check_path_health.with_args(
+            remote_path
+        ).and_return(utils.PathHealth.MISSING).once()
     elif reject_case == "bad-rsync-argv":
         # push-dump must NOT carry --sender; this fails argv validation, which
         # runs only after a healthy path check, so OK must be returned here.
         marker = rsync_mod.encode_request("job1", config.BackupAction.DUMP)
         env["SSH_ORIGINAL_COMMAND"] = f"{marker} --server --sender -loge. . /d"
-        expect(auth_info).parse.and_return(GOOD).once()
-        expect(command_mod)._check_path_health.and_return(
-            utils.PathHealth.OK
-        ).once()
+        expect(auth_info).parse.with_args(user_auth).and_return(GOOD).once()
+        expect(command_mod)._check_path_health.with_args(
+            remote_path
+        ).and_return(utils.PathHealth.OK).once()
     elif reject_case == "third-party-job":
         # The table is fleet-wide, so a row this host serves neither end of is
         # present and findable by name. Authorization still needs BOTH
@@ -175,7 +177,7 @@ def arrange_rejection(
             "job_elsewhere", config.BackupAction.DUMP
         )
         env["SSH_ORIGINAL_COMMAND"] = f"{marker} --server -loge. . /d"
-        expect(auth_info).parse.and_return(GOOD).once()
+        expect(auth_info).parse.with_args(user_auth).and_return(GOOD).once()
     else:  # pragma: no cover - guards an unhandled case label
         raise AssertionError(reject_case)
 
@@ -211,8 +213,9 @@ def test_happy_path_execs_rsync(
     world: tuple[config.Config, dict[str, str]],
 ) -> None:
     cfg, env = world
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(command_mod)._check_path_health.and_return(
+    user_auth = Path(env["SSH_USER_AUTH"])
+    expect(auth_info).parse.with_args(user_auth).and_return(GOOD).once()
+    expect(command_mod)._check_path_health.with_args(Path("/d")).and_return(
         utils.PathHealth.OK
     ).once()
     # Stub execvp so it does not replace the test process; assert the argv.

@@ -5,6 +5,7 @@
 {
   buildPythonApplication,
   click,
+  dobles,
   pytest,
   setuptools,
 }:
@@ -25,6 +26,7 @@ buildPythonApplication {
   ];
 
   nativeCheckInputs = [
+    dobles
     pytest
   ];
 }

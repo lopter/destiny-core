@@ -27,6 +27,7 @@ from clan_destiny.backups.sshd_agent import command as command_mod
 CA_BODY = "AAAACABODYbase64"
 HOST_BODY = "AAAAHOSTBODYbase64"
 GOOD = auth_info.CertAuthInfo(host_key=HOST_BODY, ca_key=CA_BODY)
+RETENTION = config.ZfsRetention(keep_last=3)
 
 
 def _cfg(tmp_path: Path, *, direction: config.BackupDirection) -> config.Config:
@@ -44,6 +45,7 @@ def _cfg(tmp_path: Path, *, direction: config.BackupDirection) -> config.Config:
                 local_path="tank/source",
                 remote_host="server.test",
                 remote_path="tank/backup",
+                zfs_retention=RETENTION,
             )
         },
         ssh=config.SSH(
@@ -74,6 +76,10 @@ def _env(tmp_path: Path, marker: str) -> dict[str, str]:
     }
 
 
+def _user_auth(env: dict[str, str]) -> Path:
+    return Path(env["SSH_USER_AUTH"])
+
+
 def _invoke(cfg: config.Config, env: dict[str, str]) -> Result:
     return CliRunner().invoke(command_mod.sshd_agent, [], obj=cfg, env=env)
 
@@ -87,7 +93,7 @@ def test_ca_pin_rejects_zfs_before_dispatch(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     marker = zfs.ZfsListRequest(job_name="job1", action="dump").encode()
     env = _env(tmp_path, marker)
-    expect(auth_info).parse.and_return(
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(
         auth_info.CertAuthInfo(HOST_BODY, "WRONGCA")
     ).once()
     expect(zfs).parent_exists.never()
@@ -105,9 +111,9 @@ def test_ca_pin_rejects_zfs_before_dispatch(tmp_path: Path) -> None:
 def test_list_execs_when_dataset_exists(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(tmp_path, zfs.ZfsListRequest(job_name="job1", action="dump").encode())
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).parent_exists.and_return(True).once()
-    expect(zfs).dataset_exists.and_return(True).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).parent_exists.with_args("tank/backup").and_return(True).once()
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(True).once()
     expect(os).execvp.with_args("zfs", zfs.list_argv("tank/backup")).and_raise(
         SystemExit(0)
     ).once()
@@ -118,9 +124,10 @@ def test_list_execs_when_dataset_exists(tmp_path: Path) -> None:
 def test_list_leaf_absent_is_positive_bootstrap_exit_0(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(tmp_path, zfs.ZfsListRequest(job_name="job1", action="dump").encode())
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).parent_exists.and_return(True).once()
-    expect(zfs).dataset_exists.and_return(False).once()  # leaf absent
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).parent_exists.with_args("tank/backup").and_return(True).once()
+    # leaf absent
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(False).once()
     # MUST exit 0 with empty stdout, NOT exec `zfs list` (the bootstrap signal).
     expect(os).execvp.never()
     result = _invoke(cfg, env)
@@ -131,8 +138,8 @@ def test_list_leaf_absent_is_positive_bootstrap_exit_0(tmp_path: Path) -> None:
 def test_list_rejected_when_parent_missing(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(tmp_path, zfs.ZfsListRequest(job_name="job1", action="dump").encode())
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).parent_exists.and_return(False).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).parent_exists.with_args("tank/backup").and_return(False).once()
     expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
@@ -147,8 +154,8 @@ def test_send_requires_dataset_to_exist(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsSendRequest(job_name="job1", action="dump", target="s").encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).dataset_exists.and_return(False).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(False).once()
     expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
@@ -168,8 +175,8 @@ def test_send_on_dump_push_is_a_direction_flip_rejection(tmp_path: Path) -> None
         tmp_path,
         zfs.ZfsSendRequest(job_name="job1", action="dump", target="s").encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).dataset_exists.and_return(True).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(True).once()
     expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
@@ -189,8 +196,8 @@ def test_resume_send_calls_pin_then_execs(tmp_path: Path) -> None:
             job_name="job1", action="dump", resume_token="1-aa-bb-cc"
         ).encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).dataset_exists.and_return(True).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(True).once()
     expect(zfs).assert_resume_token_targets.with_args(
         "1-aa-bb-cc", "tank/backup"
     ).once()
@@ -209,9 +216,11 @@ def test_resume_send_pin_failure_rejects(tmp_path: Path) -> None:
             job_name="job1", action="dump", resume_token="1-aa-bb-cc"
         ).encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).dataset_exists.and_return(True).once()
-    expect(zfs).assert_resume_token_targets.and_raise(
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(True).once()
+    expect(zfs).assert_resume_token_targets.with_args(
+        "1-aa-bb-cc", "tank/backup"
+    ).and_raise(
         zfs.ZfsValidationError("resume token does not reference the pinned dataset")
     ).once()
     expect(os).execvp.never()
@@ -231,9 +240,13 @@ def test_retention_runs_on_dump_push(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRetentionRequest(job_name="job1", action="dump").encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).dataset_exists.and_return(True).once()
-    expect(zfs).run_retention.and_raise(SystemExit(0)).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).dataset_exists.with_args("tank/backup").and_return(True).once()
+    expect(zfs).run_retention.with_args(
+        "tank/backup",
+        policy=RETENTION,
+        name_prefix="clan-destiny-backups:",
+    ).and_raise(SystemExit(0)).once()
     result = _invoke(cfg, env)
     assert result.exit_code == 0
 
@@ -246,7 +259,7 @@ def test_retention_rejected_on_pull_cell(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRetentionRequest(job_name="job1", action="dump").encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
     expect(zfs).run_retention.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
@@ -263,8 +276,8 @@ def test_dump_recv_is_run_and_stamped_not_exec(tmp_path: Path) -> None:
     env = _env(
         tmp_path, zfs.ZfsRecvRequest(job_name="job1", action="dump").encode()
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).parent_exists.and_return(True).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).parent_exists.with_args("tank/backup").and_return(True).once()
     expect(os).execvp.never()  # NOT exec'd — it must survive to stamp
     expect(zfs).run_recv_and_stamp.with_args(
         ["zfs", "receive", "-s", "-u", "-o", "readonly=on",
@@ -283,8 +296,8 @@ def test_recv_abort_execs(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRecvRequest(job_name="job1", action="dump", abort=True).encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).parent_exists.and_return(True).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).parent_exists.with_args("tank/backup").and_return(True).once()
     expect(zfs).run_recv_and_stamp.never()
     expect(os).execvp.with_args(
         "zfs", ["zfs", "receive", "-A", "tank/backup"]
@@ -301,8 +314,8 @@ def test_recv_on_pull_is_restore_pull_refused(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRecvRequest(job_name="job1", action="restore").encode(),
     )
-    expect(auth_info).parse.and_return(GOOD).once()
-    expect(zfs).parent_exists.and_return(True).once()
+    expect(auth_info).parse.with_args(_user_auth(env)).and_return(GOOD).once()
+    expect(zfs).parent_exists.with_args("tank/backup").and_return(True).once()
     expect(os).execvp.never()
     expect(zfs).run_recv_and_stamp.never()
     result = _invoke(cfg, env)

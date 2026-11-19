@@ -13,6 +13,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import pydantic
 import pytest
@@ -43,6 +44,17 @@ type ExpectedOutcome = (
 )
 
 
+class NixCommands(NamedTuple):
+    """The number of `nix` commands of each kind that a check runs."""
+
+    #: `nix path-info`.
+    path_infos: int
+    #: `nix store verify` of the toplevel, one for each accepted key.
+    key_checks: int
+    #: `nix store verify --recursive` with the integrity keys.
+    closure_checks: int
+
+
 @dataclass(frozen=True)
 class Case:
     config_file: str
@@ -52,8 +64,7 @@ class Case:
     #: The contents of `<toplevel>/etc/hostname`, or None for no file.
     hostname: str | None
     verify: Verifier
-    #: The number of `nix` commands that the check runs.
-    commands: int
+    commands: NixCommands
     expected: ExpectedOutcome
     expected_signers: frozenset[str]
 
@@ -95,7 +106,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_accepts(ADMIN_KEY),
-        commands=3,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=1,
+            closure_checks=1,
+        ),
         expected=contextlib.nullcontext(),
         expected_signers=frozenset({ADMIN_KEY}),
     ),
@@ -106,7 +121,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_nothing_verifies,
-        commands=3,
+        commands=NixCommands(
+            path_infos=2,
+            key_checks=1,
+            closure_checks=0,
+        ),
         expected=pytest.raises(
             provenance.VerificationError, match="clan-admin-1"
         ),
@@ -119,7 +138,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_nothing_verifies,
-        commands=3,
+        commands=NixCommands(
+            path_infos=2,
+            key_checks=1,
+            closure_checks=0,
+        ),
         expected=pytest.raises(
             provenance.VerificationError,
             match="no signature that verifies",
@@ -132,7 +155,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_accepts(ADMIN_KEY),
-        commands=1,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=0,
+            closure_checks=0,
+        ),
         expected=pytest.raises(
             provenance.VerificationError, match="content addressed"
         ),
@@ -144,7 +171,11 @@ _CASES: dict[str, Case] = {
         path_machine=OTHER_MACHINE,
         hostname=OTHER_MACHINE,
         verify=_accepts(ADMIN_KEY),
-        commands=0,
+        commands=NixCommands(
+            path_infos=0,
+            key_checks=0,
+            closure_checks=0,
+        ),
         expected=pytest.raises(
             provenance.VerificationError, match="is not a system closure"
         ),
@@ -158,7 +189,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=OTHER_MACHINE,
         verify=_accepts(ADMIN_KEY),
-        commands=2,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=1,
+            closure_checks=0,
+        ),
         expected=pytest.raises(
             provenance.VerificationError, match="declares hostname"
         ),
@@ -170,7 +205,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_integrity_fails,
-        commands=3,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=1,
+            closure_checks=1,
+        ),
         expected=pytest.raises(
             provenance.VerificationError, match="do not verify"
         ),
@@ -183,7 +222,11 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_accepts("clan-admin-1", "clan-admin-2"),
-        commands=4,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=2,
+            closure_checks=1,
+        ),
         expected=contextlib.nullcontext(),
         expected_signers=frozenset({"clan-admin-1", "clan-admin-2"}),
     ),
@@ -222,12 +265,16 @@ def calls(case: Case, toplevel: str) -> list[list[str]]:
 
 
 def _double_nix(
-    toplevel: str, path_info_file: str, verify: Verifier, *, commands: int
+    toplevel: str,
+    path_info_file: str,
+    verify: Verifier,
+    *,
+    commands: NixCommands,
 ) -> list[list[str]]:
     """Replace `subprocess.run` for `nix path-info` and `nix store verify`.
 
     Args:
-        commands: The number of `nix` commands that the test runs.
+        commands: The number of commands of each kind that the test runs.
 
     Returns:
         The list of each argv, which fills as the commands run.
@@ -255,9 +302,27 @@ def _double_nix(
             stderr="" if returncode == 0 else "path is untrusted",
         )
 
-    nix = expect(subprocess).run.and_return_result_of(run)
-    nix.exactly(commands).times  # noqa: B018
+    for is_kind, times in (
+        (_is_path_info, commands.path_infos),
+        (_is_key_check, commands.key_checks),
+        (_is_closure_check, commands.closure_checks),
+    ):
+        expect(subprocess).run.with_args_validator(
+            is_kind
+        ).and_return_result_of(run).exactly(times)
     return recorded
+
+
+def _is_path_info(argv: Sequence[str], **kwargs: object) -> bool:
+    return "path-info" in argv
+
+
+def _is_key_check(argv: Sequence[str], **kwargs: object) -> bool:
+    return "verify" in argv and "--recursive" not in argv
+
+
+def _is_closure_check(argv: Sequence[str], **kwargs: object) -> bool:
+    return "verify" in argv and "--recursive" in argv
 
 
 @pytest.fixture
@@ -314,7 +379,11 @@ def good_calls(receiver_cfg: config.Config, tmp_path: Path) -> list[list[str]]:
         toplevel,
         "path-info-input-addressed.json",
         _accepts(ADMIN_KEY),
-        commands=3,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=1,
+            closure_checks=1,
+        ),
     )
     assert provenance.verify(receiver_cfg, toplevel) == frozenset({ADMIN_KEY})
     return recorded
@@ -414,7 +483,11 @@ def test_verify_for_machine_accepts_that_machines_own_policy(
         zone_toplevel,
         "path-info-user-signed.json",
         _accepts(OWNER_KEY),
-        commands=4,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=2,
+            closure_checks=1,
+        ),
     )
     signers = provenance.verify_for_machine(
         receiver_cfg, OTHER_MACHINE, zone_toplevel
@@ -433,7 +506,11 @@ def test_verify_for_machine_refuses_a_policy_no_zone_machine_names(
         zone_toplevel,
         "path-info-user-signed.json",
         _accepts(FOREIGN_KEY),
-        commands=4,
+        commands=NixCommands(
+            path_infos=2,
+            key_checks=2,
+            closure_checks=0,
+        ),
     )
     with pytest.raises(
         provenance.VerificationError, match="no signature that verifies"
@@ -458,7 +535,11 @@ def test_a_path_another_policy_copied_first_passes_the_closure_check(
         str(path),
         "path-info-input-addressed.json",
         _accepts(ADMIN_KEY, closure=(OWNER_KEY,)),
-        commands=3,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=1,
+            closure_checks=1,
+        ),
     )
 
     assert provenance.verify(receiver_cfg, str(path)) == frozenset({ADMIN_KEY})
@@ -472,7 +553,11 @@ def test_the_closure_check_reads_one_set_for_every_machine(
         zone_toplevel,
         "path-info-user-signed.json",
         _accepts(OWNER_KEY),
-        commands=4,
+        commands=NixCommands(
+            path_infos=1,
+            key_checks=2,
+            closure_checks=1,
+        ),
     )
     provenance.verify_for_machine(receiver_cfg, OTHER_MACHINE, zone_toplevel)
 
