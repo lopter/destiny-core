@@ -275,3 +275,20 @@ def test_a_record_with_no_verdict_is_a_gate_that_did_not_run() -> None:
     assert not record.vars.ok
     assert record.vars.error is not None
     assert record.vars.problems == ()
+
+
+def test_an_error_with_no_absent_mark_is_not_an_absent_machine() -> None:
+    """An error from an older evaluator still gets its failed build."""
+    record = protocol.decode_response(
+        json.dumps(
+            {
+                "kind": "job-error",
+                "commit": COMMIT,
+                "source_path": SOURCE,
+                "attr": MACHINE,
+                "error": f"error: attribute '{MACHINE}' missing",
+            }
+        ).encode()
+    )
+    assert isinstance(record, protocol.JobError)
+    assert not record.absent

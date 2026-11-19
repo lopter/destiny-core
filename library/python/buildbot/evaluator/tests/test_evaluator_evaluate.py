@@ -5,11 +5,12 @@
 """Tests of the nix-eval-jobs subprocess and of its garbage collection roots."""
 
 import json
+import secrets
 import signal
 import subprocess
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Self
+from typing import NamedTuple, Self
 
 import dobles  # type: ignore[import-untyped]
 import pytest
@@ -22,6 +23,7 @@ DATA = Path(__file__).parent / "data"
 COMMIT = "a" * 40
 REF = "refs/heads/wip"
 MACHINES = ("nsrv-aaa-shared", "wks-aaa-owned")
+ABSENT_TOKEN = "0123456789abcdef"
 
 _RECORD = {
     "attr": "nsrv-aaa-shared",
@@ -173,6 +175,55 @@ def test_an_aggregate_record_is_classified_as_a_failure(
     assert [type(record) for record in produced] == [models.JobError]
 
 
+class AbsentCase(NamedTuple):
+    error: str
+    fatal: bool
+    absent: bool
+
+
+#: The error of nix-eval-jobs for `wks-aaa-owned`, which the evaluated
+#: attribute set does not have, with the token `ABSENT_TOKEN`.
+_ABSENT_ERROR = (DATA / "absent-error.txt").read_text()
+
+_ABSENT_CASES: dict[str, AbsentCase] = {
+    "absent": AbsentCase(error=_ABSENT_ERROR, fatal=False, absent=True),
+    "token-of-another-run": AbsentCase(
+        error=_ABSENT_ERROR.replace(ABSENT_TOKEN, "f" * len(ABSENT_TOKEN)),
+        fatal=False,
+        absent=False,
+    ),
+    "another-machine": AbsentCase(
+        error=_ABSENT_ERROR.replace(MACHINES[1], MACHINES[0]),
+        fatal=False,
+        absent=False,
+    ),
+    "message-before-the-last-line": AbsentCase(
+        error=f"{_ABSENT_ERROR}\n       error: attribute 'config' missing",
+        fatal=False,
+        absent=False,
+    ),
+    "fatal": AbsentCase(error=_ABSENT_ERROR, fatal=True, absent=False),
+}
+
+
+@pytest.mark.parametrize(
+    "error, fatal, absent",
+    tuple(_ABSENT_CASES.values()),
+    ids=tuple(_ABSENT_CASES),
+)
+def test_only_the_error_of_this_run_for_its_machine_is_an_absent_machine(
+    cfg: config.Config, log_path: Path, error: str, fatal: bool, absent: bool
+) -> None:
+    record = {"attr": MACHINES[1], "error": error, "fatal": fatal}
+    dobles.expect(secrets).token_hex.and_return(ABSENT_TOKEN).once()
+    _popen([json.dumps(record).encode() + b"\n"], 0)
+
+    produced = list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
+
+    expected = evaluate.Absent(machine=MACHINES[1])
+    assert [record == expected for record in produced] == [absent]
+
+
 def test_a_failed_run_carries_the_end_of_its_log(
     cfg: config.Config, log_path: Path
 ) -> None:
@@ -264,10 +315,19 @@ def test_dropping_roots_that_are_gone_is_not_an_error(
 
 
 def test_the_select_expression_names_exactly_the_machines_asked_for() -> None:
-    expression = evaluate.select_expression(MACHINES)
+    expression = evaluate.select_expression(MACHINES, ABSENT_TOKEN)
     names = "\n".join(f'    "{machine}"' for machine in MACHINES)
     assert f"  machines = [\n{names}\n  ];" in expression
     assert "value = mkJob name" in expression
+
+
+def test_the_select_expression_throws_for_an_absent_machine() -> None:
+    expression = evaluate.select_expression(MACHINES, ABSENT_TOKEN)
+    message = evaluate.absent_message(ABSENT_TOKEN, "${machine}")
+
+    assert "if !(c ? ${machine}) then throwAbsent machine else" in expression
+    assert f'throw "{message}";' in expression
+    assert message in _ABSENT_ERROR
 
 
 def test_each_toplevel_carries_its_vars_metadata(cfg: config.Config) -> None:
@@ -276,7 +336,7 @@ def test_each_toplevel_carries_its_vars_metadata(cfg: config.Config) -> None:
     The metadata uses `builtins.tryEval`, thus a `throw` in the generators
     of a machine does not stop the evaluation of its toplevel.
     """
-    argv = evaluate.argv(cfg, REF, COMMIT, MACHINES)
+    argv = evaluate.argv(cfg, REF, COMMIT, MACHINES, ABSENT_TOKEN)
     select = argv[argv.index("--select") + 1]
     job = (
         "cfg.system.build.toplevel"
@@ -294,8 +354,8 @@ def test_an_error_in_a_job_quotes_only_short_lines() -> None:
     Nix quotes the line of an error and the lines before and after it. A
     long quote pushes the cause of the error out of the message.
     """
-    lines = evaluate.select_expression(MACHINES).splitlines()
-    long = [n for n, line in enumerate(lines) if len(line) > 80]
+    lines = evaluate.select_expression(MACHINES, ABSENT_TOKEN).splitlines()
+    long = [n for n, line in enumerate(lines) if len(line) > 120]
     job = [n for n, line in enumerate(lines) if "toplevel" in line]
 
     assert len(long) == 1
@@ -315,7 +375,7 @@ def test_the_flake_reference_asks_for_every_ref(cfg: config.Config) -> None:
     Without `allRefs=1`, nix fetches the bare commit, and the git server
     refuses an object that it does not advertise.
     """
-    flake = argv_flake(evaluate.argv(cfg, REF, COMMIT, MACHINES))
+    flake = argv_flake(evaluate.argv(cfg, REF, COMMIT, MACHINES, ABSENT_TOKEN))
     assert "allRefs=1" in flake
     assert f"ref={REF}" in flake
     assert f"rev={COMMIT}" in flake
@@ -329,9 +389,9 @@ def argv_flake(argv: list[str]) -> str:
 
 def test_the_sleep_lock_wraps_the_subprocess(cfg: config.Config) -> None:
     """Check that `systemd-inhibit` runs the full nix-eval-jobs command."""
-    argv = evaluate.argv(cfg, REF, COMMIT, MACHINES)
+    argv = evaluate.argv(cfg, REF, COMMIT, MACHINES, ABSENT_TOKEN)
     awake = cfg.model_copy(update={"inhibit_sleep": False})
-    command = evaluate.argv(awake, REF, COMMIT, MACHINES)
+    command = evaluate.argv(awake, REF, COMMIT, MACHINES, ABSENT_TOKEN)
 
     assert command[0] == "nix-eval-jobs"
     start = argv.index("nix-eval-jobs")

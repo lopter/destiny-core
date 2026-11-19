@@ -167,7 +167,23 @@ def test_a_failed_attribute_is_announced_and_not_recorded(
     messages = buffers.messages()
 
     assert isinstance(messages[0], protocol.JobError)
-    assert messages[0].fatal is False
+    assert (messages[0].fatal, messages[0].absent) == (False, False)
+    assert isinstance(messages[-1], protocol.EvaluateDone)
+    assert messages[-1].errors == 1
+    evaluation = records.Store(records_dir).get(COMMIT)
+    assert evaluation is not None
+    assert set(evaluation.toplevels) == {SHARED}
+
+
+def test_an_absent_machine_is_announced_and_not_recorded(
+    cfg: config.Config, records_dir: Path
+) -> None:
+    """Check that an absent machine is an error with the `absent` mark."""
+    buffers = _run(cfg, [evaluate.Absent(machine=OWNED), _success(SHARED)])
+    messages = buffers.messages()
+
+    assert isinstance(messages[0], protocol.JobError)
+    assert (messages[0].attr, messages[0].absent) == (OWNED, True)
     assert isinstance(messages[-1], protocol.EvaluateDone)
     assert messages[-1].errors == 1
     evaluation = records.Store(records_dir).get(COMMIT)
@@ -415,7 +431,7 @@ def _announced_machines(raw: bytes) -> str:
 
 def _run(
     cfg: config.Config,
-    stream: Sequence[models.JobSuccess | models.JobError],
+    stream: Sequence[models.JobSuccess | models.JobError | evaluate.Absent],
     store: records.Store | None = None,
     accepted_uids: frozenset[int] | None = None,
     wfile: io.BytesIO | None = None,
@@ -442,7 +458,7 @@ def _run(
 
     def run(
         *args: object, **kwargs: object
-    ) -> Iterator[models.JobSuccess | models.JobError]:
+    ) -> Iterator[models.JobSuccess | models.JobError | evaluate.Absent]:
         return iter(stream)
 
     dobles.allow(evaluate).run.and_return_result_of(run)

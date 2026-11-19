@@ -65,6 +65,10 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
     The step does not wait for the triggered builds. It waits until each
     buildset exists, and fails if a buildset cannot be created.
 
+    A machine of `machines` that the commit does not have is a warning,
+    with an `absent` log: the machine list of this master is older than
+    the commit.
+
     The evaluator stops nix-eval-jobs when its own deadline expires, because
     nix-eval-jobs has no timeout option. Make `client_timeout_sec` longer
     than that deadline, and `maxTime` longer than `client_timeout_sec`.
@@ -118,6 +122,7 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         self._unscheduled: list[str] = []
         self._jobs: list[evaluator_protocol.JobRecord] = []
         self._errors: list[evaluator_protocol.JobError] = []
+        self._absent: list[str] = []
         self._unreadable: list[str] = []
         self._fatal = False
         self._done = False
@@ -155,6 +160,8 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             f"{len(self._triggered - set(self._unscheduled))} machine(s) "
             f"triggered, {len(self._errors)} eval error(s)"
         )
+        if self._absent:
+            self.descriptionDone += f", {len(self._absent)} absent machine(s)"
 
         if self._unscheduled:
             yield self.addCompleteLog(
@@ -201,7 +208,9 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             yield self.addCompleteLog(
                 "vars", "\n".join(self._shared_vars_problems)
             )
-        if self._errors or self._shared_vars_problems:
+        if self._absent:
+            yield self.addCompleteLog("absent", self._absent_report())
+        if self._errors or self._shared_vars_problems or self._absent:
             return results.WARNINGS
         return results.SUCCESS
 
@@ -216,7 +225,18 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             The sorted names of the machines.
         """
         answered = self._triggered | {error.attr for error in self._errors}
-        return sorted(set(self.machines) - answered)
+        return sorted(set(self.machines) - answered - set(self._absent))
+
+    def _absent_report(self) -> str:
+        machines = "\n".join(sorted(self._absent))
+        return (
+            "The evaluated commit does not have these machines, which this "
+            "master asked for:\n"
+            f"{machines}\n"
+            "The machine list of this master is older than the commit. "
+            "Deploy the host of the master from this commit or a newer "
+            "one, then restart the master."
+        )
 
     def _consume(self) -> Generator[None, tuple[str, str], None]:
         """Read the standard output of the command, one line at a time.
@@ -266,6 +286,9 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             case evaluator_protocol.JobError():
                 self._commit = message.commit
                 self._source = message.source_path
+                if message.absent:
+                    self._absent.append(message.attr)
+                    return
                 self._errors.append(message)
                 if message.fatal:
                     # The evaluator stopped the run. Do not show it as the

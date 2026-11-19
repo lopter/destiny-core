@@ -121,6 +121,9 @@ class JobError(_Record):
     error: str
     #: nix-eval-jobs stopped after this record. A `failure` follows.
     fatal: bool = False
+    #: The commit does not have the machine that the caller asked for.
+    #: `attr` is the name of the machine.
+    absent: bool = False
 
 
 class EvaluateDone(wire.Response):

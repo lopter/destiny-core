@@ -12,13 +12,14 @@ fails, and it has no timeout option, thus a watchdog stops it.
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import subprocess
 import threading
 from collections.abc import Generator, Iterator
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 import pydantic
 from clan_destiny.buildbot.common import refs
@@ -41,9 +42,18 @@ VARS_ATTRIBUTE = "clanDestinyVars"
 #: run of a commit.
 RUN_HEADER = "### clan-destiny-evaluator: "
 
+#: The size of the random token in the error of an absent machine.
+ABSENT_TOKEN_BYTES = 8
+
 
 class EvaluationError(Exception):
     """nix-eval-jobs or nix failed, or wrote output that is not valid."""
+
+
+class Absent(NamedTuple):
+    """A requested machine that the commit does not have."""
+
+    machine: str
 
 
 def run(
@@ -52,8 +62,11 @@ def run(
     commit: str,
     machines: tuple[str, ...],
     log_path: Path,
-) -> Generator[models.JobSuccess | models.JobError, None, None]:
+) -> Generator[models.JobSuccess | models.JobError | Absent, None, None]:
     """Run nix-eval-jobs and yield each record when it arrives.
+
+    A requested machine that the commit does not have gives an `Absent`,
+    and not the error record of nix-eval-jobs.
 
     Close the generator to stop the process group. The function does not
     keep the records, because one record is approximately 90 KB.
@@ -169,14 +182,15 @@ def _run(
     commit: str,
     machines: tuple[str, ...],
     log_path: Path,
-) -> Iterator[models.JobSuccess | models.JobError]:
+) -> Iterator[models.JobSuccess | models.JobError | Absent]:
     """Run the subprocess for `run`."""
+    absent_token = secrets.token_hex(ABSENT_TOKEN_BYTES)
     returncode: int | None = None
     killed = threading.Event()
     with (
         log_path.open("ab") as stderr,
         subprocess.Popen(
-            argv(cfg, ref, commit, machines),
+            argv(cfg, ref, commit, machines, absent_token),
             stdout=subprocess.PIPE,
             stderr=stderr,
             # The new session gives the command its own process group.
@@ -200,7 +214,7 @@ def _run(
                 if not line:
                     continue
                 try:
-                    yield models.parse_record(json.loads(line))
+                    record = models.parse_record(json.loads(line))
                 except json.JSONDecodeError as ex:
                     _terminate(proc, cfg.grace_sec)
                     raise EvaluationError(
@@ -212,6 +226,7 @@ def _run(
                         f"nix-eval-jobs wrote a record this evaluator "
                         f"cannot read: {ex}"
                     ) from ex
+                yield _absent_or_record(record, absent_token)
             returncode = proc.wait(timeout=cfg.grace_sec)
         finally:
             # Stop the group before you cancel the watchdog, and do both
@@ -230,6 +245,35 @@ def _run(
         raise EvaluationError(
             f"nix-eval-jobs exited {returncode}:\n" + stderr_tail(log_path)
         )
+
+
+def _absent_or_record(
+    record: models.JobSuccess | models.JobError, absent_token: str
+) -> models.JobSuccess | models.JobError | Absent:
+    """Return an `Absent` for the error that `mkJob` throws, else the record.
+
+    The comparison is on the last line, which is the message of the
+    `throw`. The trace before it quotes the source of the `throw`, also
+    for an error on the next line.
+    """
+    if not isinstance(record, models.JobError) or record.fatal:
+        return record
+    last_line = record.error.rstrip().rpartition("\n")[2].strip()
+    if last_line != f"error: {absent_message(absent_token, record.attr)}":
+        return record
+    return Absent(machine=record.attr)
+
+
+def absent_message(absent_token: str, machine: str) -> str:
+    """Return the message that `mkJob` throws for an absent machine.
+
+    The token is random for each run. Thus a module of the evaluated
+    commit cannot throw the same message to hide its own error.
+    """
+    return (
+        f"clan-destiny-evaluator {absent_token}: {machine} is not in"
+        " nixosConfigurations"
+    )
 
 
 def stderr_tail(log_path: Path, budget: int = STDERR_TAIL_BYTES) -> str:
@@ -258,7 +302,11 @@ def stderr_tail(log_path: Path, budget: int = STDERR_TAIL_BYTES) -> str:
 
 
 def argv(
-    cfg: config.Config, ref: str, commit: str, machines: tuple[str, ...]
+    cfg: config.Config,
+    ref: str,
+    commit: str,
+    machines: tuple[str, ...],
+    absent_token: str,
 ) -> list[str]:
     flake = refs.flake_url(
         repository=cfg.repository,
@@ -271,7 +319,7 @@ def argv(
         "--flake",
         flake,
         "--select",
-        select_expression(machines),
+        select_expression(machines, absent_token),
         "--apply",
         APPLY_EXPRESSION,
         "--workers",
@@ -299,12 +347,15 @@ def argv(
 APPLY_EXPRESSION = f"d: d.{VARS_ATTRIBUTE}"
 
 
-def select_expression(machines: tuple[str, ...]) -> str:
+def select_expression(machines: tuple[str, ...], absent_token: str) -> str:
     """Return the `--select` expression for these machines.
 
     The expression adds the vars metadata of each machine to its toplevel.
     `//` keeps `type`, `drvPath` and the outputs, thus the derivation and
     its path do not change.
+
+    A machine that `nixosConfigurations` does not have throws
+    `absent_message`.
 
     Nix quotes the line of an error and the lines before and after it.
     Thus the long body of `getVarsMetadata` is on its own line, away from
@@ -318,11 +369,14 @@ def select_expression(machines: tuple[str, ...]) -> str:
     lines = (
         "c: let",
         "  mkJob = machine:",
+        "    if !(c ? ${machine}) then throwAbsent machine else",
         "    let cfg = c.${machine}.config;",
         f"    in cfg.system.build.toplevel // {extra};",
         "  machines = [",
         *(f'    "{machine}"' for machine in machines),
         "  ];",
+        "  throwAbsent = machine:",
+        f'    throw "{absent_message(absent_token, "${machine}")}";',
         "  getVarsMetadata = cfg:",
         f"    {gate.guarded_metadata('cfg')};",
         "in builtins.listToAttrs (",

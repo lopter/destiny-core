@@ -145,6 +145,23 @@ class Handler(socketserver.StreamRequestHandler):
         for record in evaluate.run(
             self.config, request.ref, commit, request.machines, log_path
         ):
+            if isinstance(record, evaluate.Absent):
+                errors += 1
+                self._send(
+                    protocol.JobError(
+                        commit=commit,
+                        source_path=source,
+                        attr=record.machine,
+                        error=(
+                            f"{record.machine} is not in "
+                            f"`{self.config.flake_attr}` at {commit}, so "
+                            "the caller asked for a machine that this "
+                            "commit does not have"
+                        ),
+                        absent=True,
+                    )
+                )
+                continue
             if isinstance(record, models.JobError):
                 errors += 1
                 fatal = fatal or record.fatal

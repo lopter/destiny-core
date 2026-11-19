@@ -334,6 +334,33 @@ class TestEvalJobs(harness.StepTestCase):
         assert len(self.schedulers[FAILED_SCHEDULER].calls) == 1
         assert not self.schedulers[f"{TRIGGER_PREFIX}{OWNED}"].calls
 
+    def test_an_absent_machine_is_a_warning_and_not_a_failed_build(
+        self,
+    ) -> None:
+        """An absent machine has a log, and no build on the dummy builder."""
+        self.setup_eval_step()
+        self.expect_eval_command(
+            _lines(_absent(OWNED), _job(MACHINE), _done(jobs=1, errors=1))
+        )
+        self.expect_outcome(
+            result=results.WARNINGS,
+            state_string=(
+                "1 machine(s) triggered, 0 eval error(s), 1 absent machine(s)"
+            ),
+        )
+        self.expect_log_file(
+            "absent",
+            "The evaluated commit does not have these machines, which this "
+            f"master asked for:\n{OWNED}\n"
+            "The machine list of this master is older than the commit. "
+            "Deploy the host of the master from this commit or a newer "
+            "one, then restart the master.",
+        )
+        self.drain(self.run_step())
+        assert not self.schedulers[FAILED_SCHEDULER].calls
+        assert not self.schedulers[f"{TRIGGER_PREFIX}{OWNED}"].calls
+        assert len(self.schedulers[f"{TRIGGER_PREFIX}{MACHINE}"].calls) == 1
+
     def test_an_aggregate_record_is_a_failure_and_not_a_job(self) -> None:
         """The evaluator sends an error with a `drvPath` as an error record."""
         self.setup_eval_step(machines=[MACHINE])
@@ -608,6 +635,20 @@ def _error(attr: str, drv: bool = False, fatal: bool = False) -> str:
             attr=attr,
             error="error: nope" + (f" ({DRV})" if drv else ""),
             fatal=fatal,
+        )
+        .to_line()
+        .decode()
+    )
+
+
+def _absent(machine: str) -> str:
+    return (
+        evaluator_protocol.JobError(
+            commit=COMMIT,
+            source_path=SOURCE,
+            attr=machine,
+            error=f"{machine} is not in `nixosConfigurations` at {COMMIT}",
+            absent=True,
         )
         .to_line()
         .decode()
