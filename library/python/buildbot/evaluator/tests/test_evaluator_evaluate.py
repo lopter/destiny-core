@@ -265,9 +265,9 @@ def test_dropping_roots_that_are_gone_is_not_an_error(
 
 def test_the_select_expression_names_exactly_the_machines_asked_for() -> None:
     expression = evaluate.select_expression(MACHINES)
-    for machine in MACHINES:
-        assert f'"{machine}" = c."{machine}"' in expression
-    assert "config.system.build.toplevel" in expression
+    names = "\n".join(f'    "{machine}"' for machine in MACHINES)
+    assert f"  machines = [\n{names}\n  ];" in expression
+    assert "value = mkJob name" in expression
 
 
 def test_each_toplevel_carries_its_vars_metadata(cfg: config.Config) -> None:
@@ -278,13 +278,29 @@ def test_each_toplevel_carries_its_vars_metadata(cfg: config.Config) -> None:
     """
     argv = evaluate.argv(cfg, REF, COMMIT, MACHINES)
     select = argv[argv.index("--select") + 1]
-    for machine in MACHINES:
-        assert (
-            f'"{machine}" = c."{machine}".config.system.build.toplevel // {{'
-            f" {evaluate.VARS_ATTRIBUTE} = "
-        ) in select
-    assert select.count("builtins.tryEval") == len(MACHINES)
+    job = (
+        "cfg.system.build.toplevel"
+        f" // {{ {evaluate.VARS_ATTRIBUTE} = getVarsMetadata cfg; }};"
+    )
+    assert "let cfg = c.${machine}.config;" in select
+    assert job in select
+    assert select.count("builtins.tryEval") == 1
     assert argv[argv.index("--apply") + 1] == evaluate.APPLY_EXPRESSION
+
+
+def test_an_error_in_a_job_quotes_only_short_lines() -> None:
+    """Check that the long line is not next to a line of `mkJob`.
+
+    Nix quotes the line of an error and the lines before and after it. A
+    long quote pushes the cause of the error out of the message.
+    """
+    lines = evaluate.select_expression(MACHINES).splitlines()
+    long = [n for n, line in enumerate(lines) if len(line) > 80]
+    job = [n for n, line in enumerate(lines) if "toplevel" in line]
+
+    assert len(long) == 1
+    assert "builtins.tryEval" in lines[long[0]]
+    assert long[0] - max(job) > 1
 
 
 def test_the_extra_value_is_read_with_the_record() -> None:

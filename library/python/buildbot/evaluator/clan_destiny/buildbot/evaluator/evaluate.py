@@ -306,21 +306,30 @@ def select_expression(machines: tuple[str, ...]) -> str:
     `//` keeps `type`, `drvPath` and the outputs, thus the derivation and
     its path do not change.
 
+    Nix quotes the line of an error and the lines before and after it.
+    Thus the long body of `getVarsMetadata` is on its own line, away from
+    `mkJob`, and each machine name is on its own line.
+
     The machine names go into a Nix expression without escapes. Only
     `protocol.MachineName` makes this safe: it allows only
     `[a-z][a-z0-9-]*`. Apply the same rule to each other caller.
     """
-    names = " ".join(_select_one(machine) for machine in machines)
-    return f"c: {{ {names} }}"
-
-
-def _select_one(machine: str) -> str:
-    config = f'c."{machine}".config'
-    vars_metadata = gate.guarded_metadata(config)
-    return (
-        f'"{machine}" = {config}.system.build.toplevel'
-        f" // {{ {VARS_ATTRIBUTE} = {vars_metadata}; }};"
+    extra = f"{{ {VARS_ATTRIBUTE} = getVarsMetadata cfg; }}"
+    lines = (
+        "c: let",
+        "  mkJob = machine:",
+        "    let cfg = c.${machine}.config;",
+        f"    in cfg.system.build.toplevel // {extra};",
+        "  machines = [",
+        *(f'    "{machine}"' for machine in machines),
+        "  ];",
+        "  getVarsMetadata = cfg:",
+        f"    {gate.guarded_metadata('cfg')};",
+        "in builtins.listToAttrs (",
+        "  map (name: { inherit name; value = mkJob name; }) machines",
+        ")",
     )
+    return "\n".join(lines)
 
 
 def source_path(cfg: config.Config, ref: str, commit: str) -> str:
