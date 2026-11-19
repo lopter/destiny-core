@@ -12,9 +12,9 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple, Self
 
-import dobles  # type: ignore[import-untyped]
 import pydantic
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.buildbot.evaluator import config, evaluate, models
 
@@ -144,18 +144,24 @@ def _popen(lines: Sequence[bytes], returncode: int) -> list[list[str]]:
         recorded.append(list(argv))
         return _FakeProcess(lines, returncode)
 
-    dobles.allow(subprocess).Popen.and_return_result_of(run)
+    expect(subprocess).Popen.and_return_result_of(run).once()
     return recorded
 
 
-def _signals() -> list[tuple[int, int]]:
-    """Replace `kill_group`, and return the list of the signals."""
+def _signals(times: int) -> list[tuple[int, int]]:
+    """Replace `kill_group`, and return the list of the signals.
+
+    Args:
+        times: The number of signals that the test expects.
+    """
     sent: list[tuple[int, int]] = []
 
     def kill_group(pid: int, number: int) -> None:
         sent.append((pid, number))
 
-    dobles.allow(evaluate).kill_group.and_return_result_of(kill_group)
+    expect(evaluate).kill_group.and_return_result_of(  # noqa: B018
+        kill_group
+    ).exactly(times).times
     return sent
 
 
@@ -163,8 +169,7 @@ def test_a_group_that_will_not_die_is_escalated(
     cfg: config.Config, log_path: Path
 ) -> None:
     """Check that `_terminate` sends SIGTERM, then SIGKILL, to the group."""
-    sent = _signals()
-    _popen([], 0)
+    sent = _signals(times=2)
 
     class _Stubborn(_FakeProcess):
         def wait(self, timeout: float | None = None) -> int:
@@ -185,7 +190,7 @@ def test_a_group_that_will_not_die_is_escalated(
 def test_a_group_that_is_already_gone_is_not_signalled(
     cfg: config.Config,
 ) -> None:
-    sent = _signals()
+    sent = _signals(times=0)
     finished = _FakeProcess([], 0)
     finished.wait()
 
@@ -261,7 +266,7 @@ def test_only_the_error_of_this_run_for_its_machine_is_an_absent_machine(
     cfg: config.Config, log_path: Path, error: str, fatal: bool, absent: bool
 ) -> None:
     record = {"attr": MACHINES[1], "error": error, "fatal": fatal}
-    dobles.expect(secrets).token_hex.and_return(ABSENT_TOKEN).once()
+    expect(secrets).token_hex.and_return(ABSENT_TOKEN).once()
     _popen([json.dumps(record).encode() + b"\n"], 0)
 
     produced = list(evaluate.run(cfg, REF, COMMIT, MACHINES, log_path))
@@ -316,7 +321,7 @@ def test_the_source_is_read_with_the_evaluations_lock_rules(
             stderr="",
         )
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    expect(subprocess).run.and_return_result_of(run).once()
     evaluate.source_path(cfg, REF, COMMIT)
 
     assert "--no-update-lock-file" in seen[0]

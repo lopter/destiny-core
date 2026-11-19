@@ -14,10 +14,10 @@ import socket
 import types
 from typing import Any, NamedTuple, Self, cast
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 from buildbot import interfaces
 from buildbot.worker import latent
+from dobles import expect  # type: ignore[import-untyped]
 from twisted.internet import defer, task
 from twisted.python import failure
 
@@ -64,7 +64,7 @@ def _worker(interface: str = INTERFACE) -> workers.WolLatentWorker:
 def test_the_socket_is_bound_to_the_interface_before_it_broadcasts() -> None:
     """The bind must come before the send, or it has no effect on it."""
     fake = _FakeSocket()
-    dobles.expect(socket).socket.with_args(
+    expect(socket).socket.with_args(
         socket.AF_INET, socket.SOCK_DGRAM
     ).and_return(fake).once()
 
@@ -90,7 +90,7 @@ def test_the_socket_is_bound_to_the_interface_before_it_broadcasts() -> None:
 def test_the_packet_goes_to_the_limited_broadcast_address() -> None:
     """The bind selects the link, so a subnet broadcast is not necessary."""
     fake = _FakeSocket()
-    dobles.allow(socket).socket.and_return(fake)
+    expect(socket).socket.and_return(fake).once()
 
     _worker().wake()
 
@@ -185,8 +185,8 @@ def test_a_worker_that_connects_when_no_build_asks_is_accepted() -> None:
     worker = _worker()
     # `reconfigService` reads the arguments of the constructor.
     worker.build_wait_timeout = worker._config_kwargs["build_wait_timeout"]
-    dobles.expect(worker)._disconnect.never()
-    dobles.allow(worker).insubstantiate.and_return(defer.succeed(None))
+    expect(worker)._disconnect.never()
+    expect(worker).insubstantiate.and_return(defer.succeed(None)).once()
 
     outcome: list[object] = []
     worker.attached(cast(Any, object())).addBoth(outcome.append)

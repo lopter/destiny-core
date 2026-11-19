@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 from clan_destiny.buildbot.common import records
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.buildbot.signer import build_host, config, store
 
@@ -139,9 +139,7 @@ def _ssh_answers(
         captured.append(list(command))
         return kwargs.get("max_stdout") == store.MAX_RECORD_BYTES
 
-    dobles.expect(build_host).run_bounded.with_args_validator(
-        validator
-    ).and_return(
+    expect(build_host).run_bounded.with_args_validator(validator).and_return(
         build_host.Completed(
             returncode=returncode, stdout=stdout, stderr=stderr
         )
@@ -226,7 +224,7 @@ def test_a_failure_is_never_read_as_no_record(
 def test_a_transport_failure_is_an_error(
     failure: Exception,
 ) -> None:
-    dobles.allow(build_host).run_bounded.and_raise(failure)
+    expect(build_host).run_bounded.and_raise(failure).once()
     with pytest.raises(build_host.Error) as caught:
         build_host.read_record(HOST, COMMIT, timeout_sec=5)
     assert HOST.host in str(caught.value)

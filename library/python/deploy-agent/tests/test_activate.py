@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-import dobles  # type: ignore[import-untyped]
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.deploy_agent import activate, config, protocol
 
@@ -101,7 +101,7 @@ def test_the_unit_sets_the_profile_then_boots_then_switches(
     _recorder(toplevel / "bin" / "switch-to-configuration", log)
     nix_env = tmp_path / "nix-env"
     _recorder(nix_env, log)
-    dobles.allow(shutil).which.with_args("nix-env").and_return(str(nix_env))
+    expect(shutil).which.with_args("nix-env").and_return(str(nix_env)).once()
 
     subprocess.run(activate.activation_argv(str(toplevel), action), check=True)
 
@@ -115,9 +115,10 @@ def test_the_unit_sets_the_profile_then_boots_then_switches(
 
 
 def test_a_failed_unit_is_an_activation_error(cfg: config.Config) -> None:
-    dobles.allow(activate).read_generation_label.and_return("25.11")
-    dobles.allow(activate).unit_is_running.and_return(False)
-    dobles.allow(activate).run_unit.and_return(4)
+    expect(activate).read_generation_label.and_return("25.11").once()
+    expect(activate).unit_is_running.and_return(False).once()
+    expect(activate).run_unit.and_return(4).once()
+    expect(activate).current_generation.never()
 
     with pytest.raises(activate.ActivationError, match="exited 4"):
         activate.activate(cfg, TOPLEVEL, protocol.Action.SWITCH)
@@ -156,7 +157,7 @@ def test_a_failed_start_of_the_realise_is_an_activation_error(
     cfg: config.Config, error: OSError, message: str
 ) -> None:
     assert str(cfg.unprivileged_home) == HOME
-    dobles.allow(subprocess).run.and_raise(error)
+    expect(subprocess).run.and_raise(error).once()
 
     with pytest.raises(activate.ActivationError, match=message):
         activate.realise(cfg, TOPLEVEL)

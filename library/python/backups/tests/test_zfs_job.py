@@ -9,9 +9,9 @@ the restore-pull client refusal, and the pre-hook path-override rejection.
 zfs readiness seams are stubbed so no `zfs` runs.
 """
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 
+from dobles import expect  # type: ignore[import-untyped]
 from pathlib import Path
 
 from clan_destiny.backups import config, ssh_ca, zfs
@@ -42,7 +42,7 @@ def _zfs_job(
     tmp_path: Path, direction: BackupDirection
 ) -> job_mod.ZfsBackupJob:
     # No OpenBao login: stub the cert client out of construction.
-    dobles.allow(ssh_ca).Client.and_return(object())
+    expect(ssh_ca).Client.and_return(object()).once()
     job_cfg = config.BackupJob(
         type=config.BackupType.ZFS,
         direction=direction,
@@ -88,19 +88,22 @@ def ready_job(tmp_path: Path, ready_case: str) -> job_mod.ZfsBackupJob:
 def arrange_readiness(ready_case: str) -> None:
     if ready_case == "push-present":
         # client is the SENDER -> the leaf source dataset itself must exist.
-        dobles.expect(zfs).dataset_exists.with_args("tank/source").and_return(
+        expect(zfs).dataset_exists.with_args("tank/source").and_return(
             True
         ).once()
-        dobles.expect(zfs).parent_exists.never()
+        expect(zfs).parent_exists.never()
     elif ready_case == "pull-present":
         # client is the RECEIVER -> only the parent must exist, so a bootstrap
         # (the leaf does not yet exist locally) is not blocked.
-        dobles.expect(zfs).parent_exists.with_args("tank/source").and_return(
+        expect(zfs).parent_exists.with_args("tank/source").and_return(
             True
         ).once()
-        dobles.expect(zfs).dataset_exists.never()
+        expect(zfs).dataset_exists.never()
     else:  # push-missing
-        dobles.allow(zfs).dataset_exists.and_return(False)
+        expect(zfs).dataset_exists.with_args("tank/source").and_return(
+            False
+        ).once()
+        expect(zfs).parent_exists.never()
 
 
 @pytest.fixture

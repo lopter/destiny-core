@@ -12,9 +12,9 @@ import socket
 import socketserver
 from dataclasses import dataclass
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 import systemd.daemon
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.common import systemd as common_systemd
 
@@ -79,7 +79,7 @@ def listen_fds(case: Case, descriptors: list[socket.socket]) -> dict[int, str]:
         handle.fileno(): name
         for handle, name in zip(descriptors, case.names, strict=True)
     }
-    dobles.allow(systemd.daemon).listen_fds_with_names.and_return(reported)
+    expect(systemd.daemon).listen_fds_with_names.and_return(reported).once()
     return reported
 
 
@@ -107,7 +107,7 @@ def test_adopts_the_named_descriptor(
 
 
 def test_the_threading_server_detaches_its_threads(
-    descriptors: list[socket.socket], listen_fds: dict[int, str]
+    descriptors: list[socket.socket],
 ) -> None:
     """`ThreadingMixIn` is first in the bases, and threads are daemons."""
     assert common_systemd.ThreadingUnixStreamServer.daemon_threads is True
@@ -128,9 +128,9 @@ def test_the_threading_server_adopts_the_same_descriptor(
     """The threading server selects the same socket."""
     handle = socket.socketpair()[0]
     expected = handle.fileno()
-    dobles.allow(systemd.daemon).listen_fds_with_names.and_return(
+    expect(systemd.daemon).listen_fds_with_names.and_return(
         {expected: names[0]}
-    )
+    ).once()
     server = common_systemd.ThreadingUnixStreamServer(WANTED, _Handler)
     try:
         assert server.fileno() == expected

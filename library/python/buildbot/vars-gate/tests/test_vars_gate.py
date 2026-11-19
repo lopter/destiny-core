@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import dobles  # type: ignore[import-untyped]
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.buildbot.vars_gate import gate
 
@@ -362,7 +362,7 @@ def nix_eval(metadata: dict[str, Any]) -> list[tuple[list[str], object]]:
             stderr="",
         )
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    expect(subprocess).run.and_return_result_of(run).once()
     return recorded
 
 
@@ -488,7 +488,7 @@ def test_a_failed_evaluation_is_not_a_verdict(
             stderr="error: flake.lock needs to be updated",
         )
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    expect(subprocess).run.and_return_result_of(run).once()
     with pytest.raises(gate.GateError, match="flake.lock"):
         _check(good_source, [MACHINE])
 
@@ -499,7 +499,7 @@ def test_an_evaluation_that_does_not_finish(good_source: Path) -> None:
     ) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd=list(argv), timeout=TIMEOUT_SEC)
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    expect(subprocess).run.and_return_result_of(run).once()
     with pytest.raises(gate.GateError, match="did not evaluate within"):
         _check(good_source, [MACHINE])
 

@@ -10,9 +10,9 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 from click.testing import CliRunner
+from dobles import expect  # type: ignore[import-untyped]
 
 import toolbelt
 
@@ -101,7 +101,10 @@ def test_repair_signatures(
         copied.append(argv)
         return subprocess.CompletedProcess(argv, 0)
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    # One `nix path-info` per read, and one `nix store copy-sigs` if copies.
+    times = len(reads) + int(copies)
+    run_expectation = expect(subprocess).run.and_return_result_of(run)
+    run_expectation.exactly(times).times  # noqa: B018
 
     result = CliRunner().invoke(
         toolbelt.main,
@@ -133,7 +136,7 @@ def test_repair_signatures(
 def test_a_policy_without_integrity_keys_is_refused(tmp_path: Path) -> None:
     policy = tmp_path / "deploy-agent.json"
     policy.write_text(json.dumps({"machine": "wks-aaa-owned"}))
-    dobles.expect(subprocess).run.never()
+    expect(subprocess).run.never()
 
     result = CliRunner().invoke(
         toolbelt.main,

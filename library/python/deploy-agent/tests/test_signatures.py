@@ -14,8 +14,8 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-import dobles  # type: ignore[import-untyped]
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.deploy_agent import signatures
 
@@ -248,21 +248,21 @@ def test_add_runs_copy_sigs_with_the_paths_on_standard_input() -> None:
             and kwargs["input"] == f"{PATH}\n"
         )
 
-    dobles.expect(subprocess).run.with_args_validator(
-        is_copy_sigs
-    ).and_return(_completed(0)).once()
+    expect(subprocess).run.with_args_validator(is_copy_sigs).and_return(
+        _completed(0)
+    ).once()
 
     assert signatures.add({PATH: UNSIGNED}, {PATH: (SIGNATURE,)}) == 1
 
 
 def test_add_does_not_run_nix_for_signatures_the_copy_has() -> None:
-    dobles.expect(subprocess).run.never()
+    expect(subprocess).run.never()
 
     assert signatures.add({PATH: SIGNED}, {PATH: (SIGNATURE,)}) == 0
 
 
 def test_a_copy_sigs_failure_is_an_error() -> None:
-    dobles.allow(subprocess).run.and_return(_completed(1, stderr="boom"))
+    expect(subprocess).run.and_return(_completed(1, stderr="boom")).once()
 
     with pytest.raises(signatures.SignatureError, match="boom"):
         signatures.add({PATH: UNSIGNED}, {PATH: (SIGNATURE,)})
@@ -276,15 +276,15 @@ def test_read_closure_reads_the_local_store() -> None:
             "--store" not in argv
         )
 
-    dobles.expect(subprocess).run.with_args_validator(
-        is_path_info
-    ).and_return(_completed(0, stdout=payload)).once()
+    expect(subprocess).run.with_args_validator(is_path_info).and_return(
+        _completed(0, stdout=payload)
+    ).once()
 
     assert signatures.read_closure(PATH) == {PATH: SIGNED}
 
 
 def test_read_closure_refuses_an_output_without_the_toplevel() -> None:
-    dobles.allow(subprocess).run.and_return(_completed(0, stdout="{}"))
+    expect(subprocess).run.and_return(_completed(0, stdout="{}")).once()
 
     with pytest.raises(signatures.SignatureError, match="reported nothing"):
         signatures.read_closure(PATH)

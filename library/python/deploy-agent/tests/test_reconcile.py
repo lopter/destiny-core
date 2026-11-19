@@ -10,8 +10,8 @@ import json
 import subprocess
 from typing import NamedTuple
 
-import dobles  # type: ignore[import-untyped]
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.deploy_agent import (
     config,
@@ -126,7 +126,7 @@ def cfg() -> config.Config:
 
 
 def _closure(closure: dict[str, signatures.PathInfo]) -> None:
-    dobles.expect(signatures).read_closure.with_args(TOPLEVEL).and_return(
+    expect(signatures).read_closure.with_args(TOPLEVEL).and_return(
         closure
     ).once()
 
@@ -153,7 +153,7 @@ def _ssh_returns(returncode: int, stdout: str = "", stderr: str = "") -> None:
             and request.signatures == {UNIT: (ADMIN_SIG,)}
         )
 
-    dobles.expect(subprocess).run.with_args_validator(is_ssh).and_return(
+    expect(subprocess).run.with_args_validator(is_ssh).and_return(
         subprocess.CompletedProcess(
             args=[], returncode=returncode, stdout=stdout, stderr=stderr
         )
@@ -208,7 +208,7 @@ def test_a_request_too_long_is_not_sent(cfg: config.Config) -> None:
     long_sig = "clan-admin-1:" + "A" * 499
     paths = [f"/nix/store/{i:032d}-unit-{i}.service" for i in range(9000)]
     _closure({path: _info(path, long_sig) for path in paths})
-    dobles.expect(subprocess).run.never()
+    expect(subprocess).run.never()
 
     report = _reconcile(cfg)
 

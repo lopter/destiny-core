@@ -18,9 +18,9 @@ import datetime
 import json
 import subprocess
 
-import dobles  # type: ignore[import-untyped]
 import pydantic
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.backups import config, zfs
 from clan_destiny.backups.config import BackupAction, BackupDirection
@@ -268,13 +268,13 @@ def _completed(rc: int, out: str = "", err: str = "") -> subprocess.CompletedPro
 
 def test_resume_token_pin_accepts_pinned_dataset() -> None:
     dryrun = "incremental tank/backup@a tank/backup@b\nsize 123\n"
-    dobles.allow(subprocess).run.and_return(_completed(0, dryrun))
+    expect(subprocess).run.and_return(_completed(0, dryrun)).once()
     zfs.assert_resume_token_targets("1-a-b-c", "tank/backup")  # no raise
 
 
 def test_resume_token_pin_rejects_other_dataset() -> None:
     dryrun = "full tank/secret@a tank/secret@b\nsize 9\n"
-    dobles.allow(subprocess).run.and_return(_completed(0, dryrun))
+    expect(subprocess).run.and_return(_completed(0, dryrun)).once()
     with pytest.raises(
         zfs.ZfsValidationError, match="does not reference the pinned dataset"
     ):
@@ -282,7 +282,7 @@ def test_resume_token_pin_rejects_other_dataset() -> None:
 
 
 def test_resume_token_pin_rejects_stale_token() -> None:
-    dobles.allow(subprocess).run.and_return(_completed(1, "", "no such token"))
+    expect(subprocess).run.and_return(_completed(1, "", "no such token")).once()
     with pytest.raises(
         zfs.ZfsValidationError, match="invalid or stale"
     ):
@@ -290,7 +290,7 @@ def test_resume_token_pin_rejects_stale_token() -> None:
 
 
 def test_resume_token_pin_rejects_when_dryrun_names_nothing() -> None:
-    dobles.allow(subprocess).run.and_return(_completed(0, "size 0\n"))
+    expect(subprocess).run.and_return(_completed(0, "size 0\n")).once()
     with pytest.raises(zfs.ZfsValidationError):
         zfs.assert_resume_token_targets("1-a-b-c", "tank/backup")
 

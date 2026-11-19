@@ -88,7 +88,7 @@ def _render_both(tmp_path: Path) -> dict[str, str]:
     # render writes BOTH scripts, so the stub is set up exactly once (dobles
     # replaces ssh_ca.Client for the test, so re-stubbing it would fail).
     client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
-    expect(ssh_ca).Client.and_return(client)
+    expect(ssh_ca).Client.and_return(client).once()
     job = RsyncBackupJob("j", _rsync_job(), ssh_config)
     dest = tmp_path / "scripts"
     dest.mkdir()
@@ -185,6 +185,7 @@ _REJECTED: dict[str, RejectCase] = {
     "case", tuple(_REJECTED.values()), ids=tuple(_REJECTED)
 )
 def test_command_refuses(case: RejectCase, tmp_path: Path) -> None:
+    expect(ssh_ca).Client.never()
     result = _run(tmp_path, case.argv)
     assert result.exit_code != 0
     for fragment in case.fragments:

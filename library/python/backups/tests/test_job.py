@@ -115,11 +115,11 @@ def test_from_name_and_config_dispatches_on_type(
     if case.needs_ssh_ca:
         # Inside this branch the construction IS required: an SSH-transport
         # job that stopped building its cert client would still satisfy the
-        # asserts below, and only the verified call count catches it. The
-        # restic-b2 row sets up no double at all, so it still proves the
-        # opposite -- that the dispatch does not reach `ssh_ca` for it.
+        # asserts below, and only the verified call count catches it.
         client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
         expect(ssh_ca).Client.and_return(client).once()
+    else:
+        expect(ssh_ca).Client.never()
     job = BackupJob.from_name_and_config(case.job_name, _cfg(tmp_path))
     assert isinstance(job, case.expected_class)
     assert job.name == case.job_name

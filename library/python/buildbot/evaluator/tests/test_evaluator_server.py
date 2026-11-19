@@ -15,12 +15,12 @@ import socket
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 from clan_destiny.buildbot.common import records, refs
 from clan_destiny.buildbot.common.protocol import evaluator as protocol
 from clan_destiny.buildbot.vars_gate import gate
 from clan_destiny.common import netstrings
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.buildbot.evaluator import config, evaluate, models, server
 
@@ -131,7 +131,11 @@ def test_a_record_is_written_before_it_is_announced(
 
     store.add = add  # type: ignore[method-assign]
     buffers = _run(
-        cfg, [_success(SHARED), _success(OWNED)], store=store, wfile=wfile
+        cfg,
+        [_success(SHARED), _success(OWNED)],
+        store=store,
+        wfile=wfile,
+        checks=2,
     )
 
     # At each write, the handler did not send that machine yet.
@@ -229,7 +233,7 @@ def test_a_fatal_record_ends_the_run(cfg: config.Config) -> None:
 def test_a_success_with_no_output_is_an_error_and_not_a_job(
     cfg: config.Config,
 ) -> None:
-    buffers = _run(cfg, [_success(SHARED, outputs={})])
+    buffers = _run(cfg, [_success(SHARED, outputs={})], checks=0)
     messages = buffers.messages()
 
     assert isinstance(messages[0], protocol.JobError)
@@ -260,6 +264,7 @@ def test_each_record_carries_its_machines_vars_verdict(
         cfg,
         [_success(SHARED), _success(OWNED)],
         problems={SHARED: ["x/y: is missing"]},
+        checks=2,
     )
     jobs = {
         message.machine: message
@@ -302,6 +307,7 @@ def test_shared_generator_conflicts_arrive_on_evaluate_done(
             _success(SHARED, vars=_metadata(common=_shared(None))),
             _success(OWNED, vars=_metadata(common=_shared("sha256-x"))),
         ],
+        checks=2,
     )
     messages = buffers.messages()
     jobs = [m for m in messages if isinstance(m, protocol.JobRecord)]
@@ -323,6 +329,7 @@ def test_machines_that_the_caller_did_not_ask_for_arrive_on_evaluate_done(
             _success(SHARED, commit_machines=in_commit),
             _success(OWNED, commit_machines=in_commit),
         ],
+        checks=2,
     )
     done = buffers.messages()[-1]
 
@@ -337,7 +344,7 @@ def test_a_run_with_no_job_reports_no_unrequested_machine(
     error = models.JobError.model_validate(
         {"attr": SHARED, "error": "error: nope"}
     )
-    buffers = _run(cfg, [error, evaluate.Absent(machine=OWNED)])
+    buffers = _run(cfg, [error, evaluate.Absent(machine=OWNED)], checks=0)
     done = buffers.messages()[-1]
 
     assert isinstance(done, protocol.EvaluateDone)
@@ -413,7 +420,7 @@ def test_a_failed_root_pruning_still_prunes_the_logs(
     for commit in unrecorded:
         (logs / f"{commit}.log").write_text("old\n")
     denied = PermissionError(13, "Permission denied", str(cfg.gc_roots_dir))
-    dobles.allow(evaluate).prune_gc_roots.and_raise(denied)
+    expect(evaluate).prune_gc_roots.and_raise(denied).once()
 
     _run(cfg, [_success(SHARED)])
 
@@ -434,8 +441,13 @@ def test_a_deleted_branch_keeps_no_record(
 def test_a_peer_outside_the_accepted_accounts_is_refused(
     cfg: config.Config,
 ) -> None:
-    dobles.expect(evaluate).run.never()
-    buffers = _run(cfg, [], accepted_uids=frozenset({os.getuid() + 1}))
+    buffers = _run(
+        cfg,
+        [],
+        accepted_uids=frozenset({os.getuid() + 1}),
+        checks=0,
+        refused=True,
+    )
     messages = buffers.messages()
 
     assert isinstance(messages[0], protocol.Failure)
@@ -486,6 +498,8 @@ def _run(
     wfile: io.BytesIO | None = None,
     problems: dict[str, list[str]] | None = None,
     heads: set[str] | None = None,
+    checks: int = 1,
+    refused: bool = False,
 ) -> _Buffers:
     """Send one evaluate request to the real handler.
 
@@ -493,24 +507,33 @@ def _run(
         problems: The vars problems of each machine. The default is no
             problem.
         heads: The references on the remote. The default is `REF`.
+        checks: The number of `gate.check_machine` calls.
+        refused: The handler refuses the peer, thus it does not resolve,
+            evaluate or prune.
     """
-    dobles.allow(refs).resolve.and_return(COMMIT)
-    dobles.allow(refs).list_heads.and_return(heads or {REF})
-    dobles.allow(evaluate).source_path.and_return(SOURCE)
 
     def check_machine(
         source: Path, machine: str, metadata: gate.Metadata
     ) -> Iterator[str]:
         return iter((problems or {}).get(machine, []))
 
-    dobles.allow(gate).check_machine.and_return_result_of(check_machine)
+    expect(gate).check_machine.and_return_result_of(  # noqa: B018
+        check_machine
+    ).exactly(checks).times
 
     def run(
         *args: object, **kwargs: object
     ) -> Iterator[models.JobSuccess | models.JobError | evaluate.Absent]:
         return iter(stream)
 
-    dobles.allow(evaluate).run.and_return_result_of(run)
+    calls = 0 if refused else 1
+    for expectation in (
+        expect(refs).resolve.and_return(COMMIT),
+        expect(refs).list_heads.and_return(heads or {REF}),
+        expect(evaluate).source_path.and_return(SOURCE),
+        expect(evaluate).run.and_return_result_of(run),
+    ):
+        expectation.exactly(calls).times  # noqa: B018
 
     handler = server.Handler.__new__(server.Handler)
     handler.config = cfg

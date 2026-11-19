@@ -15,11 +15,10 @@ resume-token re-pin, and that a dump `recv` is run-and-stamped (not exec'd).
 
 import os
 
-import dobles  # type: ignore[import-untyped]
-
 from pathlib import Path
 
 from click.testing import CliRunner, Result
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.backups import config, zfs
 from clan_destiny.backups.sshd_agent import auth_info
@@ -88,9 +87,11 @@ def test_ca_pin_rejects_zfs_before_dispatch(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     marker = zfs.ZfsListRequest(job_name="job1", action="dump").encode()
     env = _env(tmp_path, marker)
-    dobles.expect(auth_info).parse.and_return(
+    expect(auth_info).parse.and_return(
         auth_info.CertAuthInfo(HOST_BODY, "WRONGCA")
     ).once()
+    expect(zfs).parent_exists.never()
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "certificates can only be signed by the backups CA" in result.stderr
@@ -104,12 +105,12 @@ def test_ca_pin_rejects_zfs_before_dispatch(tmp_path: Path) -> None:
 def test_list_execs_when_dataset_exists(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(tmp_path, zfs.ZfsListRequest(job_name="job1", action="dump").encode())
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).parent_exists.and_return(True)
-    dobles.allow(zfs).dataset_exists.and_return(True)
-    dobles.expect(os).execvp.with_args(
-        "zfs", zfs.list_argv("tank/backup")
-    ).and_raise(SystemExit(0)).once()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).parent_exists.and_return(True).once()
+    expect(zfs).dataset_exists.and_return(True).once()
+    expect(os).execvp.with_args("zfs", zfs.list_argv("tank/backup")).and_raise(
+        SystemExit(0)
+    ).once()
     result = _invoke(cfg, env)
     assert result.exit_code == 0
 
@@ -117,11 +118,11 @@ def test_list_execs_when_dataset_exists(tmp_path: Path) -> None:
 def test_list_leaf_absent_is_positive_bootstrap_exit_0(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(tmp_path, zfs.ZfsListRequest(job_name="job1", action="dump").encode())
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).parent_exists.and_return(True)
-    dobles.allow(zfs).dataset_exists.and_return(False)  # leaf absent
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).parent_exists.and_return(True).once()
+    expect(zfs).dataset_exists.and_return(False).once()  # leaf absent
     # MUST exit 0 with empty stdout, NOT exec `zfs list` (the bootstrap signal).
-    dobles.expect(os).execvp.never()
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code == 0
     assert result.stdout == ""
@@ -130,9 +131,9 @@ def test_list_leaf_absent_is_positive_bootstrap_exit_0(tmp_path: Path) -> None:
 def test_list_rejected_when_parent_missing(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, direction=config.BackupDirection.PUSH)
     env = _env(tmp_path, zfs.ZfsListRequest(job_name="job1", action="dump").encode())
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).parent_exists.and_return(False)
-    dobles.expect(os).execvp.never()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).parent_exists.and_return(False).once()
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "remote dataset parent does not exist" in result.stderr
@@ -146,9 +147,9 @@ def test_send_requires_dataset_to_exist(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsSendRequest(job_name="job1", action="dump", target="s").encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).dataset_exists.and_return(False)
-    dobles.expect(os).execvp.never()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).dataset_exists.and_return(False).once()
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "remote dataset does not exist" in result.stderr
@@ -167,9 +168,9 @@ def test_send_on_dump_push_is_a_direction_flip_rejection(tmp_path: Path) -> None
         tmp_path,
         zfs.ZfsSendRequest(job_name="job1", action="dump", target="s").encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).dataset_exists.and_return(True)
-    dobles.expect(os).execvp.never()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).dataset_exists.and_return(True).once()
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "server is not the sender" in result.stderr
@@ -188,12 +189,12 @@ def test_resume_send_calls_pin_then_execs(tmp_path: Path) -> None:
             job_name="job1", action="dump", resume_token="1-aa-bb-cc"
         ).encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).dataset_exists.and_return(True)
-    dobles.expect(zfs).assert_resume_token_targets.with_args(
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).dataset_exists.and_return(True).once()
+    expect(zfs).assert_resume_token_targets.with_args(
         "1-aa-bb-cc", "tank/backup"
     ).once()
-    dobles.expect(os).execvp.with_args(
+    expect(os).execvp.with_args(
         "zfs", ["zfs", "send", "-t", "1-aa-bb-cc"]
     ).and_raise(SystemExit(0)).once()
     result = _invoke(cfg, env)
@@ -208,12 +209,12 @@ def test_resume_send_pin_failure_rejects(tmp_path: Path) -> None:
             job_name="job1", action="dump", resume_token="1-aa-bb-cc"
         ).encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).dataset_exists.and_return(True)
-    dobles.expect(zfs).assert_resume_token_targets.and_raise(
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).dataset_exists.and_return(True).once()
+    expect(zfs).assert_resume_token_targets.and_raise(
         zfs.ZfsValidationError("resume token does not reference the pinned dataset")
     ).once()
-    dobles.expect(os).execvp.never()
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "does not reference the pinned dataset" in result.stderr
@@ -230,9 +231,9 @@ def test_retention_runs_on_dump_push(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRetentionRequest(job_name="job1", action="dump").encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).dataset_exists.and_return(True)
-    dobles.expect(zfs).run_retention.and_raise(SystemExit(0)).once()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).dataset_exists.and_return(True).once()
+    expect(zfs).run_retention.and_raise(SystemExit(0)).once()
     result = _invoke(cfg, env)
     assert result.exit_code == 0
 
@@ -245,8 +246,8 @@ def test_retention_rejected_on_pull_cell(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRetentionRequest(job_name="job1", action="dump").encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.expect(zfs).run_retention.never()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).run_retention.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "retention is only permitted on the dump-push server" in result.stderr
@@ -262,10 +263,10 @@ def test_dump_recv_is_run_and_stamped_not_exec(tmp_path: Path) -> None:
     env = _env(
         tmp_path, zfs.ZfsRecvRequest(job_name="job1", action="dump").encode()
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).parent_exists.and_return(True)
-    dobles.expect(os).execvp.never()  # NOT exec'd — it must survive to stamp
-    dobles.expect(zfs).run_recv_and_stamp.with_args(
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).parent_exists.and_return(True).once()
+    expect(os).execvp.never()  # NOT exec'd — it must survive to stamp
+    expect(zfs).run_recv_and_stamp.with_args(
         ["zfs", "receive", "-s", "-u", "-o", "readonly=on",
          "-o", "canmount=noauto", "-x", "net.clan-destiny.backups:received_at",
          "tank/backup"],
@@ -282,10 +283,10 @@ def test_recv_abort_execs(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRecvRequest(job_name="job1", action="dump", abort=True).encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).parent_exists.and_return(True)
-    dobles.expect(zfs).run_recv_and_stamp.never()
-    dobles.expect(os).execvp.with_args(
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).parent_exists.and_return(True).once()
+    expect(zfs).run_recv_and_stamp.never()
+    expect(os).execvp.with_args(
         "zfs", ["zfs", "receive", "-A", "tank/backup"]
     ).and_raise(SystemExit(0)).once()
     result = _invoke(cfg, env)
@@ -300,10 +301,10 @@ def test_recv_on_pull_is_restore_pull_refused(tmp_path: Path) -> None:
         tmp_path,
         zfs.ZfsRecvRequest(job_name="job1", action="restore").encode(),
     )
-    dobles.allow(auth_info).parse.and_return(GOOD)
-    dobles.allow(zfs).parent_exists.and_return(True)
-    dobles.expect(os).execvp.never()
-    dobles.expect(zfs).run_recv_and_stamp.never()
+    expect(auth_info).parse.and_return(GOOD).once()
+    expect(zfs).parent_exists.and_return(True).once()
+    expect(os).execvp.never()
+    expect(zfs).run_recv_and_stamp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert "only permitted for dump" in result.stderr

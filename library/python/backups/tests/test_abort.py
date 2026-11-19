@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from dobles import allow  # type: ignore[import-untyped]
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.backups import abort, orchestrator
 from clan_destiny.backups.abort import Aborter, JobTimeout
@@ -26,8 +26,9 @@ from clan_destiny.backups.abort import Aborter, JobTimeout
 @pytest.fixture(autouse=True)
 def _instant_grace() -> None:
     # dobles, not monkeypatch: the plugin restores _term_grace_s at teardown.
-    # 0.0 keeps abort()'s grace from really sleeping (harmless where unused).
-    allow(abort)._term_grace_s.and_return(0.0)
+    # abort() must not really sleep. A test whose abort() kills a live group
+    # expects the grace once; the newest expectation matches first.
+    expect(abort)._term_grace_s.never()
 
 
 def _assert_dead(pid: int, timeout: float = 5.0) -> None:
@@ -82,6 +83,7 @@ def test_abort_kills_the_whole_group() -> None:
     child_pid = int(proc.stdout.readline())
     assert os.getpgid(child_pid) == proc.pid  # the grandchild shares the group
 
+    expect(abort)._term_grace_s.and_return(0.0).once()
     aborter.abort("boom")
 
     assert proc.wait(timeout=5) < 0  # parent killed by a signal
@@ -107,6 +109,7 @@ def test_run_raises_jobtimeout_when_aborted_mid_wait() -> None:
     t = threading.Thread(target=worker)
     t.start()
     time.sleep(0.2)  # let the sleep register before we fire
+    expect(abort)._term_grace_s.and_return(0.0).once()
     aborter.abort("timed out")
     t.join(timeout=5)
 
@@ -140,9 +143,15 @@ def test_wait_rejects_a_proc_it_did_not_spawn() -> None:
 
 def test_wall_clock_timeout_fires_aborts_and_raises() -> None:
     aborter = Aborter()
+    expect(abort)._term_grace_s.and_return(0.0).once()
     with pytest.raises(JobTimeout):
         with orchestrator._wall_clock_timeout(1, "slow", aborter):
             aborter.run(["sleep", "30"])  # killed at ~1s; run() re-raises
+    # abort() runs on the watchdog thread, which nothing joins: wait for it,
+    # so that it reads the grace before dobles verifies.
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer):
+            thread.join(timeout=5)
 
 
 def test_wall_clock_timeout_is_a_noop_when_the_body_is_fast() -> None:

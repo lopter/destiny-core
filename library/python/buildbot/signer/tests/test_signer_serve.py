@@ -18,10 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 from clan_destiny.buildbot.common import records, refs, wire
 from clan_destiny.buildbot.common.protocol import signer as protocol
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.buildbot.signer import build_host, config, serve, sign
 
@@ -52,8 +52,9 @@ class Case:
     ref: str
     machine: str
     toplevel: str
-    #: The commit of the reference when the request arrives.
-    resolves_to: str
+    #: The commit of the reference when the request arrives. None: the
+    #: signer refuses before it resolves the reference.
+    resolves_to: str | None
     expected_error: str
 
 
@@ -62,14 +63,14 @@ _CASES: dict[str, Case] = {
         ref=UNCOVERED_REF,
         machine=IN_SCOPE,
         toplevel=TOPLEVEL,
-        resolves_to=COMMIT,
+        resolves_to=None,
         expected_error="belongs to no signing policy",
     ),
     "machine-outside-the-selected-policy": Case(
         ref=OWNED_REF,
         machine=IN_SCOPE,
         toplevel=TOPLEVEL,
-        resolves_to=COMMIT,
+        resolves_to=None,
         expected_error="may not sign for",
     ),
     "both-outside": Case(
@@ -78,7 +79,7 @@ _CASES: dict[str, Case] = {
         toplevel=TOPLEVEL,
         # The error names only the reference. A machine name can show the
         # scope of a policy to a caller outside it.
-        resolves_to=COMMIT,
+        resolves_to=None,
         expected_error="belongs to no signing policy",
     ),
     # A push occurred during the build, and the new commit has no
@@ -131,30 +132,6 @@ def case(request: pytest.FixtureRequest) -> Case:
     return request.param
 
 
-@pytest.fixture(autouse=True)
-def recorded() -> None:
-    """Record an evaluation of `COMMIT` with all the machines of the table.
-
-    The build host has no record of another commit.
-    """
-    evaluation = records.Evaluation(
-        commit=COMMIT,
-        sequence=1,
-        source_path=SOURCE,
-        toplevels={
-            machine: _toplevel_of(machine)
-            for machine in (IN_SCOPE, OUT_OF_SCOPE, "wks-aaa-owned")
-        },
-    )
-
-    def read_record(
-        host: config.BuildHost, commit: str, *, timeout_sec: float
-    ) -> records.Evaluation | None:
-        return evaluation if commit == COMMIT else None
-
-    dobles.allow(build_host).read_record.and_return_result_of(read_record)
-
-
 @pytest.fixture
 def keys_dir(tmp_path: Path) -> Path:
     """Return the directory of the key files."""
@@ -172,8 +149,9 @@ def cfg(keys_dir: Path) -> config.Config:
 def test_every_refusal_happens_before_anything_is_signed(
     case: Case, cfg: config.Config
 ) -> None:
-    dobles.expect(sign).sign.never()
+    expect(sign).sign.never()
     _resolves_to(case.resolves_to)
+    _recorded(read=case.resolves_to is not None)
     status, response = _handle(
         cfg, _request(case.ref, case.machine, case.toplevel)
     )
@@ -206,8 +184,9 @@ def test_a_disabled_policy_is_refused_and_the_others_still_sign(
     revoked = cfg.select(REF)
     revoked_key = revoked.secret_key_paths[0]
     revoked_key.unlink()
-    dobles.expect(sign).sign.once()
+    expect(sign).sign.once()
     _resolves_to(COMMIT)
+    _recorded(read=True)
 
     _, refused = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(refused, protocol.Failure)
@@ -237,6 +216,7 @@ def test_the_key_files_are_the_selected_rows_and_no_others(
     selected = cfg.select(ref)
     captured = _captured_commands(times=1)
     _resolves_to(COMMIT)
+    _recorded(read=True)
     toplevel = _toplevel_of(machine)
     _, response = _handle(cfg, _request(ref, machine, toplevel))
     assert isinstance(response, protocol.SignDone)
@@ -259,6 +239,7 @@ def test_a_policy_in_rotation_signs_with_both_keys_and_no_third(
     assert len(selected.secret_key_paths) == 2
     captured = _captured_commands(times=2)
     _resolves_to(COMMIT)
+    _recorded(read=True)
     _, response = _handle(rotating, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
     assert response.key_names == selected.key_names
@@ -285,6 +266,7 @@ def test_the_store_signed_in_is_the_one_this_signer_reaches(
     environments: list[dict[str, str]] = []
     captured = _captured_commands(times=1, environments=environments)
     _resolves_to(COMMIT)
+    _recorded(read=True)
     _, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
     (argv,) = captured
@@ -305,9 +287,9 @@ def test_a_slow_signature_gives_the_time_that_was_left(
     cfg: config.Config,
 ) -> None:
     """The message gives the time left for the key, not the full budget."""
-    dobles.allow(subprocess).run.and_raise(
+    expect(subprocess).run.and_raise(
         subprocess.TimeoutExpired(["nix"], 12)
-    )
+    ).once()
     with pytest.raises(
         sign.SigningError,
         match=f"the 12 seconds left of {cfg.sign_timeout_sec}",
@@ -326,7 +308,7 @@ def test_a_request_cannot_name_a_store(cfg: config.Config) -> None:
     If the signer ignored the field, the caller can think that it
     selected the store.
     """
-    dobles.expect(sign).sign.never()
+    expect(sign).sign.never()
     line = json.dumps(
         {
             "v": 1,
@@ -347,8 +329,8 @@ def test_a_request_past_the_bound_is_refused_unread(
     cfg: config.Config,
 ) -> None:
     """Check that a request longer than the limit is not decoded."""
-    dobles.expect(protocol).decode_request.never()
-    dobles.expect(sign).sign.never()
+    expect(protocol).decode_request.never()
+    expect(sign).sign.never()
     status, response = _handle(cfg, b"x" * (wire.MAX_REQUEST_BYTES + 1))
     assert isinstance(response, protocol.Failure)
     assert "longer than" in response.error
@@ -370,7 +352,7 @@ def test_a_moved_reference_that_leaves_the_machine_alone_signs(
         source_path=SOURCE,
         toplevels={IN_SCOPE: TOPLEVEL},
     )
-    dobles.allow(build_host).read_record.and_return(moved)
+    expect(build_host).read_record.and_return(moved).once()
     _, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.SignDone)
     assert response.commit == MOVED_COMMIT
@@ -383,8 +365,9 @@ def test_a_request_of_exactly_the_bound_is_read(cfg: config.Config) -> None:
     The test pads the JSON with spaces. The refusal for the path shows
     that the signer decoded the request.
     """
-    dobles.expect(sign).sign.never()
+    expect(sign).sign.never()
     _resolves_to(COMMIT)
+    _recorded(read=True)
     body = _request(REF, IN_SCOPE, OTHER_TOPLEVEL).rstrip(b"\n")
     padded = body[:-1] + b" " * (wire.MAX_REQUEST_BYTES - len(body)) + b"}"
     assert len(padded) == wire.MAX_REQUEST_BYTES
@@ -398,7 +381,7 @@ def test_a_machine_missing_from_the_record_is_refused(
     cfg: config.Config,
 ) -> None:
     """Check that the signer refuses a machine with no path in the record."""
-    dobles.expect(sign).sign.never()
+    expect(sign).sign.never()
     _resolves_to(COMMIT)
     evaluation = records.Evaluation(
         commit=COMMIT,
@@ -406,7 +389,7 @@ def test_a_machine_missing_from_the_record_is_refused(
         source_path=SOURCE,
         toplevels={},
     )
-    dobles.allow(build_host).read_record.and_return(evaluation)
+    expect(build_host).read_record.and_return(evaluation).once()
     status, response = _handle(cfg, _request(REF, IN_SCOPE, TOPLEVEL))
     assert isinstance(response, protocol.Failure)
     assert "has not finished yet" in response.error
@@ -414,7 +397,7 @@ def test_a_machine_missing_from_the_record_is_refused(
 
 
 def test_an_empty_session_is_refused(cfg: config.Config) -> None:
-    dobles.expect(sign).sign.never()
+    expect(sign).sign.never()
     status, response = _handle(cfg, b"")
     assert isinstance(response, protocol.Failure)
     assert "no request" in response.error
@@ -439,6 +422,36 @@ def _table_from(path: Path, *, keys_dir: Path) -> config.Config:
     return table
 
 
+def _recorded(*, read: bool) -> None:
+    """Record an evaluation of `COMMIT` with all the machines of the table.
+
+    The build host has no record of another commit.
+
+    Args:
+        read: If false, expect that the signer does not read the record.
+    """
+    evaluation = records.Evaluation(
+        commit=COMMIT,
+        sequence=1,
+        source_path=SOURCE,
+        toplevels={
+            machine: _toplevel_of(machine)
+            for machine in (IN_SCOPE, OUT_OF_SCOPE, "wks-aaa-owned")
+        },
+    )
+
+    def answer(
+        host: config.BuildHost, commit: str, *, timeout_sec: float
+    ) -> records.Evaluation | None:
+        return evaluation if commit == COMMIT else None
+
+    read_record = expect(build_host).read_record.and_return_result_of(answer)
+    if read:
+        read_record.once()
+    else:
+        read_record.never()
+
+
 def _toplevel_of(machine: str) -> str:
     """Return a different toplevel for each machine."""
     return f"/nix/store/{'0' * 32}-nixos-system-{machine}-25.11"
@@ -457,7 +470,7 @@ def _captured_commands(
             run to this list, in order.
     """
     captured: list[Sequence[str]] = []
-    dobles.expect(subprocess).run.with_args_validator(  # noqa: B018
+    expect(subprocess).run.with_args_validator(  # noqa: B018
         _capture_into(captured, [] if environments is None else environments)
     ).and_return(_SIGNED).exactly(times).times
     return captured
@@ -480,8 +493,13 @@ def _key_file_of(command: Sequence[str]) -> str:
     return command[command.index("--key-file") + 1]
 
 
-def _resolves_to(commit: str) -> None:
-    dobles.allow(refs).resolve.and_return(commit)
+def _resolves_to(commit: str | None) -> None:
+    """Expect one resolution of the reference to `commit`, or none."""
+    resolve = expect(refs).resolve
+    if commit is None:
+        resolve.never()
+    else:
+        resolve.and_return(commit).once()
 
 
 def _request(ref: str, machine: str, toplevel: str) -> bytes:

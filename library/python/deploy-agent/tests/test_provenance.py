@@ -14,9 +14,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import dobles  # type: ignore[import-untyped]
 import pydantic
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.deploy_agent import config, provenance
 
@@ -52,6 +52,8 @@ class Case:
     #: The contents of `<toplevel>/etc/hostname`, or None for no file.
     hostname: str | None
     verify: Verifier
+    #: The number of `nix` commands that the check runs.
+    commands: int
     expected: ExpectedOutcome
     expected_signers: frozenset[str]
 
@@ -93,6 +95,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_accepts(ADMIN_KEY),
+        commands=3,
         expected=contextlib.nullcontext(),
         expected_signers=frozenset({ADMIN_KEY}),
     ),
@@ -103,6 +106,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_nothing_verifies,
+        commands=3,
         expected=pytest.raises(
             provenance.VerificationError, match="clan-admin-1"
         ),
@@ -115,6 +119,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_nothing_verifies,
+        commands=3,
         expected=pytest.raises(
             provenance.VerificationError,
             match="no signature that verifies",
@@ -127,6 +132,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_accepts(ADMIN_KEY),
+        commands=1,
         expected=pytest.raises(
             provenance.VerificationError, match="content addressed"
         ),
@@ -138,6 +144,7 @@ _CASES: dict[str, Case] = {
         path_machine=OTHER_MACHINE,
         hostname=OTHER_MACHINE,
         verify=_accepts(ADMIN_KEY),
+        commands=0,
         expected=pytest.raises(
             provenance.VerificationError, match="is not a system closure"
         ),
@@ -151,6 +158,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=OTHER_MACHINE,
         verify=_accepts(ADMIN_KEY),
+        commands=2,
         expected=pytest.raises(
             provenance.VerificationError, match="declares hostname"
         ),
@@ -162,6 +170,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_integrity_fails,
+        commands=3,
         expected=pytest.raises(
             provenance.VerificationError, match="do not verify"
         ),
@@ -174,6 +183,7 @@ _CASES: dict[str, Case] = {
         path_machine=MACHINE,
         hostname=MACHINE,
         verify=_accepts("clan-admin-1", "clan-admin-2"),
+        commands=4,
         expected=contextlib.nullcontext(),
         expected_signers=frozenset({"clan-admin-1", "clan-admin-2"}),
     ),
@@ -206,13 +216,18 @@ def toplevel(case: Case, tmp_path: Path) -> str:
 
 @pytest.fixture
 def calls(case: Case, toplevel: str) -> list[list[str]]:
-    return _double_nix(toplevel, case.path_info_file, case.verify)
+    return _double_nix(
+        toplevel, case.path_info_file, case.verify, commands=case.commands
+    )
 
 
 def _double_nix(
-    toplevel: str, path_info_file: str, verify: Verifier
+    toplevel: str, path_info_file: str, verify: Verifier, *, commands: int
 ) -> list[list[str]]:
     """Replace `subprocess.run` for `nix path-info` and `nix store verify`.
+
+    Args:
+        commands: The number of `nix` commands that the test runs.
 
     Returns:
         The list of each argv, which fills as the commands run.
@@ -240,7 +255,8 @@ def _double_nix(
             stderr="" if returncode == 0 else "path is untrusted",
         )
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    nix = expect(subprocess).run.and_return_result_of(run)
+    nix.exactly(commands).times  # noqa: B018
     return recorded
 
 
@@ -295,7 +311,10 @@ def good_calls(receiver_cfg: config.Config, tmp_path: Path) -> list[list[str]]:
     (path / "etc" / "hostname").write_text(f"{MACHINE}\n")
     toplevel = str(path)
     recorded = _double_nix(
-        toplevel, "path-info-input-addressed.json", _accepts(ADMIN_KEY)
+        toplevel,
+        "path-info-input-addressed.json",
+        _accepts(ADMIN_KEY),
+        commands=3,
     )
     assert provenance.verify(receiver_cfg, toplevel) == frozenset({ADMIN_KEY})
     return recorded
@@ -378,6 +397,7 @@ def test_verify_for_machine_refuses_outside_the_zone(
     cfg: config.Config, toplevel: str
 ) -> None:
     """A machine that is not in the zone fails before any command runs."""
+    expect(subprocess).run.never()
     with pytest.raises(provenance.VerificationError, match="zone"):
         provenance.verify_for_machine(cfg, "nsrv-bbb-owned", toplevel)
 
@@ -391,7 +411,10 @@ def test_verify_for_machine_accepts_that_machines_own_policy(
     the host refuse this closure.
     """
     _double_nix(
-        zone_toplevel, "path-info-user-signed.json", _accepts(OWNER_KEY)
+        zone_toplevel,
+        "path-info-user-signed.json",
+        _accepts(OWNER_KEY),
+        commands=4,
     )
     signers = provenance.verify_for_machine(
         receiver_cfg, OTHER_MACHINE, zone_toplevel
@@ -407,7 +430,10 @@ def test_verify_for_machine_refuses_a_policy_no_zone_machine_names(
     The machine is in the zone, but only the keys of that machine apply.
     """
     _double_nix(
-        zone_toplevel, "path-info-user-signed.json", _accepts(FOREIGN_KEY)
+        zone_toplevel,
+        "path-info-user-signed.json",
+        _accepts(FOREIGN_KEY),
+        commands=4,
     )
     with pytest.raises(
         provenance.VerificationError, match="no signature that verifies"
@@ -432,6 +458,7 @@ def test_a_path_another_policy_copied_first_passes_the_closure_check(
         str(path),
         "path-info-input-addressed.json",
         _accepts(ADMIN_KEY, closure=(OWNER_KEY,)),
+        commands=3,
     )
 
     assert provenance.verify(receiver_cfg, str(path)) == frozenset({ADMIN_KEY})
@@ -442,7 +469,10 @@ def test_the_closure_check_reads_one_set_for_every_machine(
 ) -> None:
     """A root for a zone machine uses the same integrity keys."""
     calls = _double_nix(
-        zone_toplevel, "path-info-user-signed.json", _accepts(OWNER_KEY)
+        zone_toplevel,
+        "path-info-user-signed.json",
+        _accepts(OWNER_KEY),
+        commands=4,
     )
     provenance.verify_for_machine(receiver_cfg, OTHER_MACHINE, zone_toplevel)
 

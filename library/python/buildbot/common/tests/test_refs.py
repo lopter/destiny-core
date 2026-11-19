@@ -13,8 +13,8 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import dobles  # type: ignore[import-untyped]
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.buildbot.common import refs
 
@@ -110,7 +110,7 @@ def ls_remote(case: Case) -> list[list[str]]:
             stderr=case.stderr,
         )
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    expect(subprocess).run.and_return_result_of(run).once()
     return recorded
 
 
@@ -128,7 +128,7 @@ def test_resolve_times_out() -> None:
     def run(argv: Sequence[str], **kwargs: object) -> object:
         raise subprocess.TimeoutExpired(cmd=list(argv), timeout=15)
 
-    dobles.allow(subprocess).run.and_return_result_of(run)
+    expect(subprocess).run.and_return_result_of(run).once()
     with pytest.raises(refs.ResolutionError, match="did not answer"):
         _resolve()
 

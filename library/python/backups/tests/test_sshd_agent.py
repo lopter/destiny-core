@@ -201,6 +201,7 @@ def test_rejects(
     expected_stderr: str,
 ) -> None:
     cfg, env = world
+    expect(os).execvp.never()
     result = _invoke(cfg, env)
     assert result.exit_code != 0
     assert expected_stderr in result.stderr

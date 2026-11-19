@@ -16,10 +16,10 @@ import socket
 import subprocess
 import tempfile
 
-import dobles  # type: ignore[import-untyped]
 import pytest
 
 from collections.abc import Generator
+from dobles import expect  # type: ignore[import-untyped]
 from pathlib import Path
 
 from clan_destiny.backups import orchestrator
@@ -96,14 +96,14 @@ def ctl_dir(sweep_case: str) -> Path:
 def ssh_probe(sweep_case: str) -> None:
     if sweep_case == "dead-master":
         # `ssh -O check` non-zero => dead master => `-O exit` + rmtree.
-        dobles.allow(subprocess).call.and_return(1)
+        expect(subprocess).call.and_return(1).twice()
     elif sweep_case == "live-master":
         # `ssh -O check` 0 => alive (a concurrent run) => left untouched.
-        dobles.allow(subprocess).call.and_return(0)
+        expect(subprocess).call.and_return(0).once()
     else:
         # A socketless dir (mid-setup or a pre-socket crash) is not a live
         # credential, so the sweep never even probes it with `ssh -O check`.
-        dobles.expect(subprocess).call.never()
+        expect(subprocess).call.never()
 
 
 @pytest.fixture

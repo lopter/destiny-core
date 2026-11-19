@@ -13,8 +13,8 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import dobles  # type: ignore[import-untyped]
 import pytest
+from dobles import expect  # type: ignore[import-untyped]
 
 from clan_destiny.deploy_agent import (
     activate,
@@ -60,13 +60,9 @@ def cfg(tmp_path: Path) -> config.Config:
 
 
 @pytest.fixture(autouse=True)
-def symlink_roots() -> None:
-    """Replace `nix-store --add-root` with a plain symlink."""
-
-    def add_root(link: Path, toplevel: str) -> None:
-        link.symlink_to(toplevel)
-
-    dobles.allow(gcroots).add_root.and_return_result_of(add_root)
+def no_root_is_added() -> None:
+    """Refuse `nix-store --add-root`. `_symlinks_a_root` overrides this."""
+    expect(gcroots).add_root.never()
 
 
 def _toplevel(machine: str, suffix: str = "25.11") -> str:
@@ -101,12 +97,21 @@ def _line(payload: dict[str, Any]) -> bytes:
 
 
 def _on_stdin(line: bytes) -> None:
-    dobles.allow(sys.stdin.buffer).readline.and_return(line)
+    expect(sys.stdin.buffer).readline.and_return(line).once()
 
 
 def _verifies(signers: frozenset[str]) -> None:
     """Make the provenance checks pass, with `signers` as the signers."""
-    dobles.allow(provenance).verify_for_machine.and_return(signers)
+    expect(provenance).verify_for_machine.and_return(signers).once()
+
+
+def _symlinks_a_root() -> None:
+    """Replace `nix-store --add-root` with a plain symlink, for one root."""
+
+    def add_root(link: Path, toplevel: str) -> None:
+        link.symlink_to(toplevel)
+
+    expect(gcroots).add_root.and_return_result_of(add_root).once()
 
 
 def _sentinel(captured: str) -> dict[str, Any]:
@@ -125,8 +130,8 @@ def test_the_builders_key_cannot_deploy(
 ) -> None:
     """The agent refuses `deploy` from the builder key before any check."""
     _on_stdin(_deploy_request(_toplevel(MACHINE)))
-    dobles.expect(activate).realise.never()
-    dobles.expect(provenance).verify.never()
+    expect(activate).realise.never()
+    expect(provenance).verify.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, BUILDER_KEY)
@@ -140,7 +145,7 @@ def test_the_masters_key_cannot_register_a_root(
 ) -> None:
     """The agent refuses `register-root` from the master key."""
     _on_stdin(_request("register-root", MACHINE, _toplevel(MACHINE)))
-    _verifies(frozenset({"clan-admin-1"}))
+    expect(provenance).verify_for_machine.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, MASTER_KEY)
@@ -158,7 +163,7 @@ def test_register_root_refuses_a_machine_outside_this_zone(
     """The agent refuses a root for a machine that is not in the zone."""
     outside = "nsrv-bbb-owned"
     _on_stdin(_request("register-root", outside, _toplevel(outside)))
-    _verifies(frozenset({"clan-admin-1"}))
+    expect(provenance).verify_for_machine.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, BUILDER_KEY)
@@ -179,6 +184,7 @@ def test_register_root_pins_under_the_named_machines_policy(
     toplevel = _toplevel(OTHER_MACHINE)
     _on_stdin(_request("register-root", OTHER_MACHINE, toplevel))
     _verifies(frozenset({OWNER_KEY}))
+    _symlinks_a_root()
 
     dispatch.handle(cfg, BUILDER_KEY)
 
@@ -233,11 +239,11 @@ def test_a_deployment_reports_after_the_activation(
     """The agent realises, checks, activates, then writes one reply."""
     toplevel = _toplevel(MACHINE)
     _on_stdin(_deploy_request(toplevel))
-    dobles.expect(activate).realise.with_args(cfg, toplevel).once()
-    dobles.expect(provenance).verify.with_args(cfg, toplevel).and_return(
+    expect(activate).realise.with_args(cfg, toplevel).once()
+    expect(provenance).verify.with_args(cfg, toplevel).and_return(
         frozenset({"clan-admin-1"})
     ).once()
-    dobles.expect(activate).activate.with_args(
+    expect(activate).activate.with_args(
         cfg, toplevel, protocol.Action.SWITCH
     ).and_return((42, "25.11.20261022.abc1234")).once()
 
@@ -254,7 +260,7 @@ def test_a_closure_for_another_machine_is_not_even_realised(
 ) -> None:
     """The name check runs before the realise, thus nothing is fetched."""
     _on_stdin(_deploy_request(_toplevel(OTHER_MACHINE)))
-    dobles.expect(activate).realise.never()
+    expect(activate).realise.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, MASTER_KEY)
@@ -272,11 +278,11 @@ def test_a_second_deployment_is_refused(
     """
     toplevel = _toplevel(MACHINE)
     _on_stdin(_deploy_request(toplevel))
-    dobles.allow(activate).realise.and_return(None)
-    dobles.allow(provenance).verify.and_return(frozenset({"clan-admin-1"}))
-    dobles.allow(activate).read_generation_label.and_return("25.11")
-    dobles.allow(activate).unit_is_running.and_return(True)
-    dobles.expect(activate).run_unit.never()
+    expect(activate).realise.and_return(None).once()
+    expect(provenance).verify.and_return(frozenset({"clan-admin-1"})).once()
+    expect(activate).read_generation_label.and_return("25.11").once()
+    expect(activate).unit_is_running.and_return(True).once()
+    expect(activate).run_unit.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, MASTER_KEY)
@@ -301,16 +307,19 @@ def test_a_deployment_waits_for_an_earlier_unit_to_finish(
     cfg = config.Config.model_validate_json(json.dumps(payload))
     toplevel = _toplevel(MACHINE)
     _on_stdin(_deploy_request(toplevel))
-    dobles.allow(time).sleep.and_return(None)
-    running = iter([True, True, False])
-    dobles.allow(activate).unit_is_running.and_return_result_of(
+    polls = (True, True, False)
+    # One sleep between two polls.
+    sleep = expect(time).sleep.and_return(None)
+    sleep.exactly(len(polls) - 1).times  # noqa: B018
+    running = iter(polls)
+    expect(activate).unit_is_running.and_return_result_of(  # noqa: B018
         lambda unit: next(running)
-    )
-    dobles.allow(activate).realise.and_return(None)
-    dobles.allow(provenance).verify.and_return(frozenset({"clan-admin-1"}))
-    dobles.allow(activate).read_generation_label.and_return("25.11")
-    dobles.expect(activate).run_unit.and_return(0).once()
-    dobles.allow(activate).current_generation.and_return(43)
+    ).exactly(len(polls)).times
+    expect(activate).realise.and_return(None).once()
+    expect(provenance).verify.and_return(frozenset({"clan-admin-1"})).once()
+    expect(activate).read_generation_label.and_return("25.11").once()
+    expect(activate).run_unit.and_return(0).once()
+    expect(activate).current_generation.and_return(43).once()
 
     dispatch.handle(cfg, MASTER_KEY)
 
@@ -355,11 +364,11 @@ def test_add_signatures_adds_what_verifies_and_reports_the_rest(
     toplevel = _toplevel(OTHER_MACHINE)
     closure = {toplevel: _path_info(toplevel), UNIT: _path_info(UNIT)}
     _on_stdin(_add_signatures_request(OTHER_MACHINE, toplevel))
-    dobles.expect(signatures).read_closure.with_args(toplevel).and_return(
+    expect(signatures).read_closure.with_args(toplevel).and_return(
         closure
     ).once()
-    dobles.allow(signatures).check.and_return("does not verify")
-    dobles.expect(signatures).add.with_args(closure, {}).and_return(0).once()
+    expect(signatures).check.and_return("does not verify").once()
+    expect(signatures).add.with_args(closure, {}).and_return(0).once()
 
     dispatch.handle(cfg, BUILDER_KEY)
 
@@ -384,8 +393,8 @@ def test_the_masters_key_cannot_add_signatures(
     cfg: config.Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _on_stdin(_add_signatures_request(MACHINE, _toplevel(MACHINE)))
-    dobles.expect(signatures).read_closure.never()
-    dobles.expect(signatures).add.never()
+    expect(signatures).read_closure.never()
+    expect(signatures).add.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, MASTER_KEY)
@@ -442,12 +451,12 @@ def test_add_signatures_refuses_a_request_whole(
     error: str,
 ) -> None:
     _on_stdin(_add_signatures_request(machine, toplevel))
-    read = dobles.expect(signatures).read_closure
+    read = expect(signatures).read_closure
     if closure is None:
         read.never()
     else:
         read.and_return(closure).once()
-    dobles.expect(signatures).add.never()
+    expect(signatures).add.never()
 
     with pytest.raises(SystemExit):
         dispatch.handle(cfg, BUILDER_KEY)
