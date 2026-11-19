@@ -247,6 +247,11 @@ class Handler(socketserver.StreamRequestHandler):
             message
             for message, _ in gate.shared_generator_conflicts(vars_metadata)
         ]
+        unrequested = sorted(
+            name
+            for name in commit_machines - set(request.machines)
+            if self.config.is_machine(name)
+        )
         self._append_log(log_path, (f"vars: {m}" for m in conflicts))
         self._send(
             protocol.EvaluateDone(
@@ -258,8 +263,7 @@ class Handler(socketserver.StreamRequestHandler):
                     conflicts, protocol.MAX_SHARED_VARS_BYTES
                 ),
                 unrequested_machines=wire.clamp_items(
-                    sorted(commit_machines - set(request.machines)),
-                    protocol.MAX_UNREQUESTED_BYTES,
+                    unrequested, protocol.MAX_UNREQUESTED_BYTES
                 ),
             )
         )

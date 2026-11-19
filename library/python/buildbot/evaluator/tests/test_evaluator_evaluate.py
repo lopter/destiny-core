@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple, Self
 
 import dobles  # type: ignore[import-untyped]
+import pydantic
 import pytest
 
 from clan_destiny.buildbot.evaluator import config, evaluate, models
@@ -83,6 +84,51 @@ def cfg(tmp_path: Path) -> config.Config:
     payload["stateDir"] = str(tmp_path / "state")
     payload["recordsDir"] = str(tmp_path / "records")
     return config.Config.model_validate_json(json.dumps(payload))
+
+
+class NonMachinesCase(NamedTuple):
+    pattern: str | None
+    name: str
+    is_machine: bool
+
+
+_NON_MACHINES_CASES: dict[str, NonMachinesCase] = {
+    "no-pattern": NonMachinesCase(
+        pattern=None, name="nixos-installer-x86_64-linux", is_machine=True
+    ),
+    "full-match": NonMachinesCase(
+        pattern="nixos-installer-.*",
+        name="nixos-installer-x86_64-linux",
+        is_machine=False,
+    ),
+    "match-of-a-part-only": NonMachinesCase(
+        pattern="nixos-installer", name="nixos-installer-2", is_machine=True
+    ),
+    "no-match": NonMachinesCase(
+        pattern="nixos-installer-.*", name=MACHINES[0], is_machine=True
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "pattern, name, is_machine",
+    tuple(_NON_MACHINES_CASES.values()),
+    ids=tuple(_NON_MACHINES_CASES),
+)
+def test_only_a_full_match_of_the_pattern_is_not_a_machine(
+    cfg: config.Config, pattern: str | None, name: str, is_machine: bool
+) -> None:
+    patterned = cfg.model_copy(update={"non_machines_pattern": pattern})
+
+    assert patterned.is_machine(name) is is_machine
+
+
+def test_a_pattern_that_is_not_a_regular_expression_is_refused() -> None:
+    payload = json.loads((DATA / "evaluator-config.json").read_text())
+    payload["nonMachinesPattern"] = "nixos-installer-("
+
+    with pytest.raises(pydantic.ValidationError, match="nonMachinesPattern"):
+        config.Config.model_validate_json(json.dumps(payload))
 
 
 @pytest.fixture

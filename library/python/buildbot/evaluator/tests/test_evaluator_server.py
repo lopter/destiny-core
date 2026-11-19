@@ -33,6 +33,7 @@ SOURCE = f"/nix/store/{'1' * 32}-source"
 SHARED = "nsrv-aaa-shared"
 OWNED = "wks-aaa-owned"
 ADDED = "nsrv-ccc-added"
+INSTALLER = "nixos-installer-x86_64-linux"
 
 
 def _metadata(**generators: object) -> dict[str, object]:
@@ -314,7 +315,8 @@ def test_shared_generator_conflicts_arrive_on_evaluate_done(
 def test_machines_that_the_caller_did_not_ask_for_arrive_on_evaluate_done(
     cfg: config.Config,
 ) -> None:
-    in_commit = (ADDED, SHARED, OWNED)
+    """A name that the configuration excludes is not one of them."""
+    in_commit = (ADDED, INSTALLER, SHARED, OWNED)
     buffers = _run(
         cfg,
         [

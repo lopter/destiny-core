@@ -1,6 +1,7 @@
 {
   "repository": "gitolite@git.example.invalid:clan-destiny",
   "flakeAttr": "nixosConfigurations",
+  "nonMachinesPattern": "nixos-installer-.*",
   "workers": 8,
   "maxMemorySizeMib": 4096,
   "gcRootsDir": "/var/lib/clan-evaluator/gcroots",

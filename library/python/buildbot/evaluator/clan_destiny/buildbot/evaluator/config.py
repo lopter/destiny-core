@@ -8,6 +8,7 @@ Nix writes the file with camel case names, and `validate-config` checks it
 at build time.
 """
 
+import re
 from pathlib import Path
 from typing import Self
 
@@ -30,6 +31,11 @@ class Config(BaseModel):
     #: The repository of each reference. A request cannot change it.
     repository: str
     flake_attr: str
+    #: A regular expression for the names of `flake_attr` that are not
+    #: machines, for example installer images. The evaluator does not
+    #: report a name that fully matches as a machine of the commit. None
+    #: keeps each name.
+    non_machines_pattern: str | None = None
     workers: int = pydantic.Field(ge=1)
     max_memory_size_mib: int = pydantic.Field(ge=256)
     gc_roots_dir: Path
@@ -111,6 +117,25 @@ class Config(BaseModel):
             )
         return value
 
+    @pydantic.field_validator("non_machines_pattern")
+    @classmethod
+    def _is_a_regular_expression(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        try:
+            re.compile(value)
+        except re.error as ex:
+            raise ValueError(
+                f"nonMachinesPattern is not a regular expression: {ex}"
+            ) from ex
+        return value
+
     @classmethod
     def from_path(cls, path: Path) -> Self:
         return cls.model_validate_json(path.read_text())
+
+    def is_machine(self, name: str) -> bool:
+        """Return False for a name of `flake_attr` that is not a machine."""
+        if self.non_machines_pattern is None:
+            return True
+        return re.fullmatch(self.non_machines_pattern, name) is None
