@@ -25,6 +25,7 @@ python3Packages.buildPythonPackage {
 
   pythonImportsCheck = [
     "clan_destiny.common.netstrings"
+    "clan_destiny.common.substitute"
     "clan_destiny.common.systemd"
   ];
 }

@@ -11,7 +11,7 @@ setuptools.setup(
     author_email="louis@opter.org",
     description=(
         "Helpers shared by the clan-destiny services: the systemd socket "
-        "server and the netstrings framing."
+        "server, the netstrings framing and the template substitution."
     ),
     # Without `include`, the search also finds `tests`, and each package
     # in one environment installs its own `tests` package.
