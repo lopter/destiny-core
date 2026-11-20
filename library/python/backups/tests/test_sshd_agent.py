@@ -330,6 +330,6 @@ def test_sshd_agent_end_to_end(
                     + " -o SendEnv=PYTHONPATH"
                 )
                 break
-        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run(cmd, check=True)
 
     assert (dest / "file.txt").read_text() == "hello"
