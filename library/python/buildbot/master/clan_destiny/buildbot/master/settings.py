@@ -15,6 +15,7 @@ installs the settings, and other modules read them with `current()`.
 """
 
 import contextlib
+import functools
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -204,6 +205,15 @@ class ChangeSource(BaseModel):
     password_path: Path
 
 
+class Host(BaseModel):
+    #: The name of the host of the master in the machines of its fleet.
+    machine: str = pydantic.Field(min_length=1)
+    #: The file that gives the generation of the master unit that is
+    #: installed on this host. It contains the path of the settings file
+    #: of that unit, with optional whitespace around it.
+    installed_generation_path: Path
+
+
 class Settings(BaseModel):
     """The settings of the master.
 
@@ -216,6 +226,7 @@ class Settings(BaseModel):
     database: Database
     workers: Workers
     change_source: ChangeSource
+    host: Host
     codebases: dict[str, Path] = pydantic.Field(min_length=1)
 
     @classmethod
@@ -237,14 +248,7 @@ class Settings(BaseModel):
         Raises:
             Error: The variable is not set, or the file is not valid.
         """
-        try:
-            path = os.environ[SETTINGS_PATH_VARIABLE]
-        except KeyError as ex:
-            raise Error(
-                f"{SETTINGS_PATH_VARIABLE} is not set, so this master has "
-                "been told nothing about where it runs. The unit passes it; "
-                "a master started by hand has to as well"
-            ) from ex
+        path = _path_from_env()
         try:
             return cls.from_path(Path(path))
         except Error as ex:
@@ -264,6 +268,46 @@ class Settings(BaseModel):
                 f"and not {name}, so {name} has no settings file. Add it "
                 "to the `codebases` of the master's settings"
             ) from ex
+
+
+# The value stays the same for the life of the process, also if a caller
+# changes the environment.
+@functools.cache
+def running_generation() -> str:
+    return _path_from_env()
+
+
+def _path_from_env() -> str:
+    try:
+        return os.environ[SETTINGS_PATH_VARIABLE]
+    except KeyError as ex:
+        raise Error(
+            f"{SETTINGS_PATH_VARIABLE} is not set, so this master has "
+            "been told nothing about where it runs. The unit passes it; "
+            "a master started by hand has to as well"
+        ) from ex
+
+
+def read_installed_generation() -> str:
+    path = current().host.installed_generation_path
+    try:
+        generation = path.read_text().strip()
+    except OSError as ex:
+        raise Error(
+            f"{path} is named by `host.installedGenerationPath` in the "
+            f"master's settings and cannot be read: {ex}. Deploy the host "
+            "of the master with a configuration that writes this file, or "
+            "correct the setting"
+        ) from ex
+    if not Path(generation).is_absolute():
+        raise Error(
+            f"{path} is named by `host.installedGenerationPath` in the "
+            f"master's settings and contains {generation!r}, which is not "
+            "the absolute path of a settings file. Deploy the host of the "
+            "master with a configuration that writes this path, or correct "
+            "the setting"
+        )
+    return generation
 
 
 #: A function that returns the secret at a path.

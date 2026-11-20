@@ -78,6 +78,10 @@
           };
         };
         changeSource.passwordPath = "/run/credentials/change-source-password";
+        host = {
+          machine = "nsrv-aaa-shared";
+          installedGenerationPath = "/run/buildbot-master-generation/installed";
+        };
         codebases.clan-destiny = "${codebaseSettings}";
       };
     in

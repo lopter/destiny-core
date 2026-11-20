@@ -23,6 +23,8 @@ from clan_destiny.buildbot.master.codebases.clan_destiny import (
 )
 
 DATA = Path(__file__).parent / "data"
+MASTER_MACHINE = "nsrv-aaa-shared"
+INSTALLED_GENERATION_PATH = "/run/buildbot-master-generation/installed"
 
 
 def codebase_json(
@@ -100,6 +102,10 @@ def master_json(codebase_path: Path) -> dict[str, Any]:
         },
         "changeSource": {
             "passwordPath": str(DATA / "change-source-password"),
+        },
+        "host": {
+            "machine": MASTER_MACHINE,
+            "installedGenerationPath": INSTALLED_GENERATION_PATH,
         },
         "codebases": {"clan-destiny": str(codebase_path)},
     }
