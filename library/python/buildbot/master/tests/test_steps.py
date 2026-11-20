@@ -22,8 +22,10 @@ from clan_destiny.buildbot.common.protocol import (
 from clan_destiny.buildbot.common.protocol import (
     signer as signer_protocol,
 )
+from dobles import expect  # type: ignore[import-untyped]
 from twisted.internet import defer
 
+from clan_destiny.buildbot.master import settings as master_settings
 from clan_destiny.buildbot.master.codebases.clan_destiny.steps import (
     nix as clan_destiny_steps_nix,
 )
@@ -35,6 +37,9 @@ from clan_destiny.buildbot.master.constants.clan import (
 )
 from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_GATE_REPORT as PROPERTY_CLAN_GATE_REPORT,
+)
+from clan_destiny.buildbot.master.constants.master import (
+    PROPERTY_EVALUATING_GENERATION as PROPERTY_MASTER_EVALUATING_GENERATION,
 )
 from clan_destiny.buildbot.master.constants.nix import (
     PROPERTY_COMMIT as PROPERTY_NIX_COMMIT,
@@ -70,6 +75,7 @@ TRIGGER_PREFIX = "trigger-build-"
 FAILED_SCHEDULER = "trigger-eval-failed"
 MAX_TIME = 8055
 CLIENT_TIMEOUT = 7995
+GENERATION = f"/nix/store/{'d' * 32}-clan-destiny-buildbot-master.json"
 
 
 class TestBuild(harness.StepTestCase):
@@ -181,6 +187,7 @@ class TestEvalJobs(harness.StepTestCase):
         self.master.scheduler_manager = types.SimpleNamespace(
             namedServices=self.schedulers
         )
+        expect(master_settings).running_generation.and_return(GENERATION).once()
 
     def expect_eval_command(self, stdout: str, exit_code: int = 0) -> None:
         machine_arguments = [
@@ -251,6 +258,24 @@ class TestEvalJobs(harness.StepTestCase):
         assert sourcestamp["branch"] == REF
         assert sourcestamp["revision"] == COMMIT
         assert sourcestamp["codebase"] == "clan-destiny"
+
+    def test_a_pipeline_is_handed_the_generation_that_evaluated_it(
+        self,
+    ) -> None:
+        self.setup_eval_step()
+        self.expect_eval_command(
+            _lines(_job(MACHINE), _job(OWNED), _done(jobs=2))
+        )
+        self.expect_outcome(result=results.SUCCESS)
+        self.expect_property(
+            PROPERTY_MASTER_EVALUATING_GENERATION, GENERATION, "nix-eval-jobs"
+        )
+        self.drain(self.run_step())
+        for machine in (MACHINE, OWNED):
+            (call,) = self.schedulers[f"{TRIGGER_PREFIX}{machine}"].calls
+            props = call["set_props"]
+            handed = props.getProperty(PROPERTY_MASTER_EVALUATING_GENERATION)
+            assert handed == GENERATION
 
     def test_a_pipeline_is_handed_its_machine_s_vars_verdict(self) -> None:
         """Each pipeline gets the vars result of its machine."""

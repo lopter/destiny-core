@@ -21,6 +21,9 @@ from clan_destiny.buildbot.master.codebases.clan_destiny.factories import (
 from clan_destiny.buildbot.master.codebases.clan_destiny.factories import (
     machine as factories_machine,
 )
+from clan_destiny.buildbot.master.constants.master import (
+    PROPERTY_EVALUATING_GENERATION as PROPERTY_MASTER_EVALUATING_GENERATION,
+)
 from clan_destiny.buildbot.master.steps import utils as steps_utils
 
 from . import fixtures
@@ -199,6 +202,16 @@ def test_the_deployment_learns_which_pipeline_build_handed_it_over() -> None:
     ]
     handed = trigger.kwargs["set_properties"]
     assert handed["clan_source_build"] == properties.Property("buildnumber")
+
+
+def test_the_deployment_gets_the_generation_that_evaluated_the_run() -> None:
+    (trigger,) = [
+        step for step in _pipeline() if step.step_class.__name__ == "Trigger"
+    ]
+    handed = trigger.kwargs["set_properties"]
+    assert handed[PROPERTY_MASTER_EVALUATING_GENERATION] == properties.Property(
+        PROPERTY_MASTER_EVALUATING_GENERATION
+    )
 
 
 def test_the_build_runs_whatever_the_cache_reported() -> None:

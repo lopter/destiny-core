@@ -21,6 +21,7 @@ from clan_destiny.buildbot.common.protocol import (
 from twisted.internet import defer
 from twisted.python import log
 
+from clan_destiny.buildbot.master import settings as master_settings
 from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_GATE_ERROR as PROPERTY_CLAN_GATE_ERROR,
 )
@@ -32,6 +33,9 @@ from clan_destiny.buildbot.master.constants.clan import (
 )
 from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_MACHINE as PROPERTY_CLAN_MACHINE,
+)
+from clan_destiny.buildbot.master.constants.master import (
+    PROPERTY_EVALUATING_GENERATION as PROPERTY_MASTER_EVALUATING_GENERATION,
 )
 from clan_destiny.buildbot.master.constants.nix import (
     PROPERTY_ATTR as PROPERTY_NIX_ATTR,
@@ -123,6 +127,7 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
 
         self._commit = ""
         self._source = ""
+        self._generation = ""
         self._triggered: set[str] = set()
         self._scheduling: list[defer.Deferred[Any]] = []
         self._unscheduled: list[str] = []
@@ -144,6 +149,10 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
 
     @defer.inlineCallbacks
     def run(self) -> Generator[defer.Deferred[Any], Any, int]:
+        self._generation = master_settings.running_generation()
+        self.setProperty(
+            PROPERTY_MASTER_EVALUATING_GENERATION, self._generation, self.name
+        )
         cmd = yield self.makeRemoteShellCommand(
             command=[
                 "clan-destiny-eval-jobs",
@@ -359,6 +368,9 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
             PROPERTY_CLAN_GATE_REPORT, list(job.vars.problems), self.name
         )
         props.setProperty(PROPERTY_CLAN_GATE_ERROR, job.vars.error, self.name)
+        props.setProperty(
+            PROPERTY_MASTER_EVALUATING_GENERATION, self._generation, self.name
+        )
         self._schedule(
             f"{self.trigger_prefix}{job.machine}",
             job.machine,

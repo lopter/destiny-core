@@ -37,6 +37,9 @@ from clan_destiny.buildbot.master.constants.clan import (
 from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_ZONE as PROPERTY_CLAN_ZONE,
 )
+from clan_destiny.buildbot.master.constants.master import (
+    PROPERTY_EVALUATING_GENERATION as PROPERTY_MASTER_EVALUATING_GENERATION,
+)
 from clan_destiny.buildbot.master.constants.nix import (
     PROPERTY_COMMIT as PROPERTY_NIX_COMMIT,
 )
@@ -219,6 +222,9 @@ def deploy_trigger(
             PROPERTY_NIX_OUT_PATH: toplevel,
             PROPERTY_NIX_COMMIT: properties.Property(PROPERTY_NIX_COMMIT),
             PROPERTY_CLAN_GATE_OK: properties.Property(PROPERTY_CLAN_GATE_OK),
+            PROPERTY_MASTER_EVALUATING_GENERATION: properties.Property(
+                PROPERTY_MASTER_EVALUATING_GENERATION
+            ),
             # The deploy step uses this to find a newer pipeline build.
             PROPERTY_CLAN_SOURCE_BUILD: properties.Property("buildnumber"),
         },

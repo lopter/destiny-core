@@ -49,6 +49,9 @@ from clan_destiny.buildbot.master.constants.clan import (
 from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_SOURCE_BUILD as PROPERTY_CLAN_SOURCE_BUILD,
 )
+from clan_destiny.buildbot.master.constants.master import (
+    PROPERTY_EVALUATING_GENERATION as PROPERTY_MASTER_EVALUATING_GENERATION,
+)
 from clan_destiny.buildbot.master.constants.nix import (
     PROPERTY_OUT_PATH as PROPERTY_NIX_OUT_PATH,
 )
@@ -75,6 +78,7 @@ BRANCH = "refs/heads/owner-a/wip"
 OWNER_POLICY = "user-owner-a"
 SIGNED_BY = ["clan-user-owner-a-1"]
 SHARED_SIGNED_BY = ["clan-admin-1"]
+EVALUATING_GENERATION = f"/nix/store/{'f' * 32}-buildbot-master.json"
 
 
 #: Buildbot reads a `None` timeout as no silence timeout. The harness types
@@ -110,6 +114,7 @@ class _PipelineRows:
         toplevel: str | None = TOPLEVEL,
         gate_ok: bool | None = True,
         report: list[str] | None = None,
+        evaluating_generation: str | None = None,
     ) -> list[Any]:
         """Return the rows of one pipeline build.
 
@@ -143,6 +148,14 @@ class _PipelineRows:
                     buildid=buildid,
                     name=PROPERTY_NIX_SIGNED_BY,
                     value=signed_by,
+                )
+            )
+        if evaluating_generation is not None:
+            rows.append(
+                fakedb.BuildProperty(
+                    buildid=buildid,
+                    name=PROPERTY_MASTER_EVALUATING_GENERATION,
+                    value=evaluating_generation,
                 )
             )
         if gate_ok is not None:
@@ -993,6 +1006,39 @@ class TestResolveDeployInputs(harness.StepTestCase):
         self.expect_property(PROPERTY_NIX_OUT_PATH, TOPLEVEL)
         self.expect_property(PROPERTY_CLAN_GATE_OK, True)
         self.expect_property(PROPERTY_CLAN_SOURCE_BUILD, 2)
+        self.drain(self.run_step())
+
+    def test_it_takes_the_generation_that_evaluated_the_pipeline(
+        self,
+    ) -> None:
+        self._setup(
+            _PipelineRows.build(
+                buildid=606,
+                number=1,
+                result=results.SUCCESS,
+                signed_by=SIGNED_BY,
+                evaluating_generation=EVALUATING_GENERATION,
+            )
+        )
+        self.expect_outcome(result=results.SUCCESS)
+        self.expect_property(
+            PROPERTY_MASTER_EVALUATING_GENERATION,
+            EVALUATING_GENERATION,
+            "clan-deploy-inputs",
+        )
+        self.drain(self.run_step())
+
+    def test_a_pipeline_without_a_generation_gives_none(self) -> None:
+        self._setup(
+            _PipelineRows.build(
+                buildid=607,
+                number=1,
+                result=results.SUCCESS,
+                signed_by=SIGNED_BY,
+            )
+        )
+        self.expect_outcome(result=results.SUCCESS)
+        self.expect_no_property(PROPERTY_MASTER_EVALUATING_GENERATION)
         self.drain(self.run_step())
 
     def test_it_ignores_a_build_of_another_branch(self) -> None:

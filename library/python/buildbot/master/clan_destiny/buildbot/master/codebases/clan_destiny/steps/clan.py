@@ -46,6 +46,9 @@ from clan_destiny.buildbot.master.constants.clan import (
 from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_SOURCE_BUILD as PROPERTY_CLAN_SOURCE_BUILD,
 )
+from clan_destiny.buildbot.master.constants.master import (
+    PROPERTY_EVALUATING_GENERATION as PROPERTY_MASTER_EVALUATING_GENERATION,
+)
 from clan_destiny.buildbot.master.constants.nix import (
     PROPERTY_COMMIT as PROPERTY_NIX_COMMIT,
 )
@@ -286,6 +289,13 @@ class ResolveDeployInputs(buildstep.BuildStep):
         commit = _property(properties, PROPERTY_NIX_COMMIT)
         if isinstance(commit, str):
             self.setProperty(PROPERTY_NIX_COMMIT, commit, self.name)
+        generation = _property(
+            properties, PROPERTY_MASTER_EVALUATING_GENERATION
+        )
+        if generation is not None:
+            self.setProperty(
+                PROPERTY_MASTER_EVALUATING_GENERATION, generation, self.name
+            )
         origin = f"{self.pipeline_builder} #{candidate.number}"
         if gate_ok:
             self.descriptionDone = f"from {origin}"
