@@ -46,6 +46,8 @@ def initialize() -> Iterator[buildbot.config.builder.BuilderConfig]:
             trigger_prefix=constants.SCHEDULER_TRIGGER_BUILD_PREFIX,
             codebase=constants.CODEBASE,
         ),
+        canStartBuild=master.builders.hold.can_start_build,
+        collapseRequests=master.builders.hold.collapse_requests,
         tags=["eval"],
     )
     for machine, entry in tables.Ownership.built():

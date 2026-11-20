@@ -17,6 +17,7 @@ import pytest
 
 from clan_destiny.buildbot.master import config
 from clan_destiny.buildbot.master import settings as master_settings
+from clan_destiny.buildbot.master.builders import hold as builders_hold
 from clan_destiny.buildbot.master.codebases.clan_destiny import (
     constants,
     tables,
@@ -76,6 +77,18 @@ def test_there_is_one_evaluation_builder_for_the_whole_fleet(
     assert "eval" in names
     for machine, _entry in tables.Ownership.built():
         assert f"eval-{machine}" not in names
+
+
+def test_the_evaluation_builder_holds_and_collapses_by_generation(
+    loaded: master_config.MasterConfig,
+) -> None:
+    (builder,) = [
+        builder
+        for builder in loaded.builders
+        if builder.name == constants.BUILDER_EVAL
+    ]
+    assert builder.canStartBuild is builders_hold.can_start_build
+    assert builder.collapseRequests is builders_hold.collapse_requests
 
 
 def test_no_force_scheduler_names_a_machine_pipeline(
