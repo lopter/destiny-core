@@ -539,7 +539,16 @@ keep a slow or hostile peer from hanging a host's backups indefinitely:
   forked `ssh`. The main thread, blocked in an `Aborter`-mediated wait on a
   now-dead child, re-raises a `JobTimeout` that the per-job isolation above
   turns into a single FAILED email — so a timed-out job is never miscounted as
-  an ordinary transfer failure. The ControlMaster is exempt: it is reaped by
+  an ordinary transfer failure. The abort is complete when the `Aborter` has
+  sent its last signal. An `Aborter` call re-raises `JobTimeout` only when the
+  abort is complete (`Aborter.spawn` and `Aborter._reap`, `abort.py`), and the
+  watchdog joins its Timer thread before it exits (`_wall_clock_timeout`,
+  `orchestrator.py`). Thus the job unwinds, and the next job starts, after the
+  grace: an unwind during the grace runs `ssh -O exit`, which closes the
+  ControlMaster while the `ssh` clients still close their channels. The join
+  is necessary because the Timer can fire while the main thread is outside the
+  `Aborter` (for example in the OpenBao cert mint), and then no `Aborter` call
+  waits for the abort. The ControlMaster is exempt: it is reaped by
   `ssh -O exit` on the normal unwind (a separate `-f` daemon, never
   group-killed). Killing is the mechanism and the Timer is only one trigger, so
   the `Aborter` stays trigger-agnostic and unit-testable without a clock. This

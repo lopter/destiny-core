@@ -251,11 +251,12 @@ def _wall_clock_timeout(
     # thread (so the orchestrator is no longer pinned to it), nests, and tears
     # the job down by killing its process groups via `aborter.abort()` rather
     # than raising at an arbitrary bytecode boundary. The main thread, blocked
-    # in an Aborter wait on a now-dead child, re-raises JobTimeout — caught by
-    # the per-job isolation in run() for a single FAILED email, exactly as the
-    # old signal did. `start`/`done` under one lock make the Timer's fire and
-    # the normal-completion path mutually exclusive, so a job finishing in the
-    # same instant the timer fires is not misreported (and vice versa).
+    # in an Aborter wait on a now-dead child, re-raises JobTimeout when the
+    # abort is complete — caught by the per-job isolation in run() for a single
+    # FAILED email, exactly as the old signal did. `start`/`done` under one lock
+    # make the Timer's fire and the normal-completion path mutually exclusive,
+    # so a job finishing in the same instant the timer fires is not misreported
+    # (and vice versa).
     message = f'job "{name}" exceeded the {seconds}s wall-clock timeout'
     state_lock = threading.Lock()
     done = False
@@ -279,6 +280,10 @@ def _wall_clock_timeout(
             done = True
             already_fired = fired
         timer.cancel()
+        # The body can end with no Aborter call after the timer fired. The join
+        # makes the abort complete before the next job starts. `state_lock` must
+        # be free here: `_fire` takes it.
+        timer.join()
         if already_fired:
             raise JobTimeout(message)
 

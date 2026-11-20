@@ -13,11 +13,12 @@ boundary — so a timeout can no longer land inside a context manager's teardown
 
 On expiry the timer calls `Aborter.abort()`, which SIGKILLs every registered
 process group. The main thread — blocked in one of the Aborter's `wait()` /
-`communicate()` / `run()` calls on a now-dead child — returns and re-raises
-`JobTimeout`. So the timeout still surfaces as a single exception caught by the
-per-job isolation in `orchestrator.run()` (one FAILED email), exactly as the
-SIGALRM version did, instead of the killed child being mistaken for an ordinary
-transfer failure (which would double-email).
+`communicate()` / `run()` calls on a now-dead child — returns, waits for the
+abort to send its last signal, and re-raises `JobTimeout`: the job unwinds only
+when the abort is complete. So the timeout still surfaces as a single exception
+caught by the per-job isolation in `orchestrator.run()` (one FAILED email),
+exactly as the SIGALRM version did, instead of the killed child being mistaken
+for an ordinary transfer failure (which would double-email).
 
 Transfer subprocesses are spawned with `start_new_session=True` so each leads
 its own process group; `killpg` then collapses a whole `rsync`→`ssh` or
@@ -70,6 +71,7 @@ class Aborter:
         self._fired = False
         self._message = "job exceeded its wall-clock timeout"
         self._groups: set[int] = set()
+        self._complete = threading.Event()
 
     # ---- watchdog side --------------------------------------------------
 
@@ -97,15 +99,18 @@ class Aborter:
         # Signal outside the lock. A spawn racing us either took the lock first
         # — its group is in `groups` — or sees `_fired` and refuses to start
         # (see spawn()), so nothing escapes the sweep.
-        for pgid in groups:
-            _signal_group(pgid, signal.SIGTERM)
-        if not groups:
-            return
-        time.sleep(_term_grace_s())
-        with self._lock:
-            survivors = list(self._groups)
-        for pgid in survivors:
-            _signal_group(pgid, signal.SIGKILL)
+        try:
+            for pgid in groups:
+                _signal_group(pgid, signal.SIGTERM)
+            if not groups:
+                return
+            time.sleep(_term_grace_s())
+            with self._lock:
+                survivors = list(self._groups)
+            for pgid in survivors:
+                _signal_group(pgid, signal.SIGKILL)
+        finally:
+            self._complete.set()
 
     @property
     def fired(self) -> bool:
@@ -127,20 +132,23 @@ class Aborter:
         `JobTimeout`) if we already aborted, so no new work starts after expiry.
         Spawning under the lock makes the register/abort handoff race-free."""
         with self._lock:
-            if self._fired:
-                raise JobTimeout(self._message)
-            proc = subprocess.Popen(
-                argv,
-                stdin=stdin,
-                stdout=stdout,
-                stderr=stderr,
-                env=env,
-                start_new_session=True,
-            )
-            # start_new_session makes the child a session+group leader, so its
-            # process-group id equals its pid.
-            self._groups.add(proc.pid)
-            return proc
+            fired, message = self._fired, self._message
+            if not fired:
+                proc = subprocess.Popen(
+                    argv,
+                    stdin=stdin,
+                    stdout=stdout,
+                    stderr=stderr,
+                    env=env,
+                    start_new_session=True,
+                )
+                # start_new_session makes the child a session+group leader, so
+                # its process-group id equals its pid.
+                self._groups.add(proc.pid)
+                return proc
+        # Outside the lock: abort() takes it after the grace.
+        self._complete.wait()
+        raise JobTimeout(message)
 
     def wait(self, proc: subprocess.Popen[bytes]) -> int:
         """Wait for a spawned proc, deregister it, and re-raise `JobTimeout` if
@@ -192,8 +200,12 @@ class Aborter:
             self._groups.discard(proc.pid)
             fired, message = self._fired, self._message
         if fired:
-            # In a `finally`, this replaces a normal return value (or masks a
-            # secondary error) with the timeout — the signal we care about.
+            # wait() and communicate() call this from a `finally`. Thus this
+            # raise replaces the exit status of the killed child, or the error
+            # of the wait, with JobTimeout. Wait for abort() to end first. An
+            # unwind of the job during the grace runs `ssh -O exit`, which cuts
+            # the channel that the grace lets ssh close.
+            self._complete.wait()
             raise JobTimeout(message)
 
 
