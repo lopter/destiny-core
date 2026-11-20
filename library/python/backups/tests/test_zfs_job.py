@@ -19,12 +19,14 @@ from clan_destiny.backups import job as job_mod
 from clan_destiny.backups.config import BackupAction, BackupDirection
 
 
-def _ssh_config(tmp_path: Path) -> config.SSH:
+def _zfs_job(
+    tmp_path: Path, direction: BackupDirection
+) -> job_mod.ZfsBackupJob:
     for name in ("role_id", "secret_id", "host", "host.pub"):
         (tmp_path / name).write_text("x")
     ca_pub = tmp_path / "ca.pub"
     ca_pub.write_text("ssh-ed25519 AAAA backups-ca")
-    return config.SSH(
+    ssh_config = config.SSH(
         ca=config.OpenBao(
             addr="https://vault.test:8200",
             role_id_path=tmp_path / "role_id",
@@ -36,12 +38,6 @@ def _ssh_config(tmp_path: Path) -> config.SSH:
         public_key_path=tmp_path / "host.pub",
         private_key_path=tmp_path / "host",
     )
-
-
-def _zfs_job(
-    tmp_path: Path, direction: BackupDirection
-) -> job_mod.ZfsBackupJob:
-    ssh_config = _ssh_config(tmp_path)
     # No OpenBao login: stub the cert client out of construction.
     expect(ssh_ca).Client.with_args(ssh_config).and_return(object()).once()
     job_cfg = config.BackupJob(
@@ -86,7 +82,15 @@ def ready_job(tmp_path: Path, ready_case: str) -> job_mod.ZfsBackupJob:
 
 
 @pytest.fixture
-def arrange_readiness(ready_case: str) -> None:
+def expected_ready(ready_case: str) -> bool:
+    return ready_case != "push-missing"
+
+
+def test_local_dataset_ready_consults_the_op_correct_seam(
+    ready_case: str,
+    ready_job: job_mod.ZfsBackupJob,
+    expected_ready: bool,
+) -> None:
     if ready_case == "push-present":
         # client is the SENDER -> the leaf source dataset itself must exist.
         expect(zfs).dataset_exists.with_args("tank/source").and_return(
@@ -106,17 +110,6 @@ def arrange_readiness(ready_case: str) -> None:
         ).once()
         expect(zfs).parent_exists.never()
 
-
-@pytest.fixture
-def expected_ready(ready_case: str) -> bool:
-    return ready_case != "push-missing"
-
-
-def test_local_dataset_ready_consults_the_op_correct_seam(
-    ready_job: job_mod.ZfsBackupJob,
-    arrange_readiness: None,
-    expected_ready: bool,
-) -> None:
     assert ready_job.local_dataset_ready(BackupAction.DUMP) is expected_ready
 
 

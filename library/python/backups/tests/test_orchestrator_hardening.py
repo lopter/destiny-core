@@ -10,7 +10,6 @@ onto `SshChannel.sweep_stale_masters` (it is SshChannel-specific cleanup). Both
 are AR-2§2.9 orchestrator hardening, so the tests stay together here.
 """
 
-import contextlib
 import itertools
 import os
 import socket
@@ -19,7 +18,7 @@ import tempfile
 
 import pytest
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from dobles import expect  # type: ignore[import-untyped]
 from pathlib import Path
 
@@ -57,16 +56,6 @@ def test_lock_name_maps_at_and_other_specials() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@contextlib.contextmanager
-def _chdir(path: Path) -> Generator[None, None, None]:
-    old = Path.cwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
-
-
 # One case axis (the ControlMaster's state) fans out across the dir layout,
 # the `ssh -O check` probe stub and the survival expectation.
 @pytest.fixture(params=("dead-master", "live-master", "socketless"))
@@ -85,16 +74,28 @@ def ctl_dir(sweep_case: str) -> Path:
         # name from inside the dir to dodge the ~108-char sun_path limit on
         # long pytest paths.
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_cwd = Path.cwd()
         try:
-            with _chdir(d):
-                s.bind(SshChannel._SOCKET_NAME)
+            os.chdir(d)
+            s.bind(SshChannel._SOCKET_NAME)
         finally:
+            os.chdir(old_cwd)
             s.close()
     return d
 
 
 @pytest.fixture
-def ssh_probe(sweep_case: str, ctl_dir: Path) -> None:
+def expected_survives(sweep_case: str) -> bool:
+    # Only a provably-dead master's dir is reaped; a live master or a
+    # socketless dir must be left untouched (it may be a concurrent run).
+    return sweep_case != "dead-master"
+
+
+def test_sweep_reaps_only_provably_dead_masters(
+    sweep_case: str,
+    ctl_dir: Path,
+    expected_survives: bool,
+) -> None:
     ctl_socket = ctl_dir / SshChannel._SOCKET_NAME
     check = _is_ssh_control(ctl_socket=ctl_socket, op="check")
     exit_ = _is_ssh_control(ctl_socket=ctl_socket, op="exit")
@@ -110,6 +111,9 @@ def ssh_probe(sweep_case: str, ctl_dir: Path) -> None:
         # credential, so the sweep never even probes it with `ssh -O check`.
         expect(subprocess).call.never()
 
+    SshChannel.sweep_stale_masters()
+    assert ctl_dir.exists() is expected_survives
+
 
 def _is_ssh_control(*, ctl_socket: Path, op: str) -> Callable[..., bool]:
     def is_ssh_control(argv: list[str], **kwargs: object) -> bool:
@@ -121,19 +125,3 @@ def _is_ssh_control(*, ctl_socket: Path, op: str) -> Callable[..., bool]:
         )
 
     return is_ssh_control
-
-
-@pytest.fixture
-def expected_survives(sweep_case: str) -> bool:
-    # Only a provably-dead master's dir is reaped; a live master or a
-    # socketless dir must be left untouched (it may be a concurrent run).
-    return sweep_case != "dead-master"
-
-
-def test_sweep_reaps_only_provably_dead_masters(
-    ctl_dir: Path,
-    ssh_probe: None,
-    expected_survives: bool,
-) -> None:
-    SshChannel.sweep_stale_masters()
-    assert ctl_dir.exists() is expected_survives

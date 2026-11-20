@@ -203,13 +203,6 @@ def test_pinned_dataset_comes_from_ctx_not_request() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _marker(obj: dict[str, object]) -> str:
-    body = base64.urlsafe_b64encode(
-        json.dumps(obj).encode()
-    ).decode("ascii")
-    return zfs.REQUEST_PREFIX + body
-
-
 def test_decode_roundtrip_picks_member_by_op() -> None:
     m = zfs.ZfsSendRequest(
         job_name="j", action="dump", target="snap"
@@ -219,24 +212,49 @@ def test_decode_roundtrip_picks_member_by_op() -> None:
     assert decoded.target == "snap"
 
 
-@pytest.mark.parametrize(
-    "obj",
-    [
-        {"jobName": "j", "action": "dump", "op": "frob"},  # unknown op
-        {"jobName": "j", "action": "sideways", "op": "list"},  # bad action
-        {"jobName": "j", "action": "dump", "op": "recv", "target": "s"},  # smuggle
-        {"jobName": "j", "action": "dump", "op": "list", "raw": True},  # foreign
-        {"jobName": "j", "action": "dump", "op": "recv", "rollback": True},  # stale
-        {"jobName": "j", "action": "dump", "op": "send", "target": "snap\n"},  # nl
-        {"jobName": 7, "action": "dump", "op": "list"},  # number for str (strict)
-    ],
-    ids=["unknown-op", "bad-action", "recv-smuggles-target",
-         "list-foreign-field", "stale-rollback-key", "newline-target",
-         "strict-number-for-str"],
+_TAMPERED_REQUESTS: dict[str, dict[str, object]] = {
+    "unknown-op": {"jobName": "j", "action": "dump", "op": "frob"},
+    "bad-action": {"jobName": "j", "action": "sideways", "op": "list"},
+    "recv-smuggles-target": {
+        "jobName": "j",
+        "action": "dump",
+        "op": "recv",
+        "target": "s",
+    },
+    "list-foreign-field": {
+        "jobName": "j",
+        "action": "dump",
+        "op": "list",
+        "raw": True,
+    },
+    "stale-rollback-key": {
+        "jobName": "j",
+        "action": "dump",
+        "op": "recv",
+        "rollback": True,
+    },
+    "newline-target": {
+        "jobName": "j",
+        "action": "dump",
+        "op": "send",
+        "target": "snap\n",
+    },
+    "strict-number-for-str": {"jobName": 7, "action": "dump", "op": "list"},
+}
+
+
+@pytest.fixture(
+    params=tuple(_TAMPERED_REQUESTS.values()), ids=tuple(_TAMPERED_REQUESTS)
 )
-def test_decode_rejects_tampering(obj: dict[str, object]) -> None:
+def tampered_marker(request: pytest.FixtureRequest) -> str:
+    payload = json.dumps(request.param).encode()
+    body = base64.urlsafe_b64encode(payload).decode("ascii")
+    return zfs.REQUEST_PREFIX + body
+
+
+def test_decode_rejects_tampering(tampered_marker: str) -> None:
     with pytest.raises(ValueError):
-        zfs.ZfsRequest.decode(_marker(obj))
+        zfs.ZfsRequest.decode(tampered_marker)
 
 
 def test_decode_rejects_bad_base64_and_prefix() -> None:

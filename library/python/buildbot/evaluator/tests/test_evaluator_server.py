@@ -258,6 +258,16 @@ def test_dependent_jobs_fail_the_run_and_stop_the_announcements(
     assert "not independent" in messages[-1].error
 
 
+def _announced_machines(raw: bytes) -> str:
+    """Return the machines of the job records that the handler sent."""
+    machines = []
+    for frame in _frames(raw):
+        message = protocol.decode_response(frame)
+        if isinstance(message, protocol.JobRecord):
+            machines.append(message.machine)
+    return " ".join(machines)
+
+
 def test_each_record_carries_its_machines_vars_verdict(
     cfg: config.Config,
 ) -> None:
@@ -481,16 +491,6 @@ def _frames(raw: bytes) -> list[bytes]:
     session.recv(raw)
     session.close()
     return list(session.decode_all())
-
-
-def _announced_machines(raw: bytes) -> str:
-    """Return the machines of the job records that the handler sent."""
-    machines = []
-    for frame in _frames(raw):
-        message = protocol.decode_response(frame)
-        if isinstance(message, protocol.JobRecord):
-            machines.append(message.machine)
-    return " ".join(machines)
 
 
 def _run(

@@ -54,14 +54,23 @@ def test_rendered_restore_uses_expandable_cert(tmp_path: Path) -> None:
     assert "__CERT__" not in script
 
 
+def _rendered(tmp_path: Path, name: str) -> str:
+    return _render_both(tmp_path)[name]
+
+
 def test_rendered_rsh_survives_shell_tokenisation(tmp_path: Path) -> None:
     # Regression guard: shlex.split mimics the shell that runs the script. The
     # whole ssh transport must come back as a SINGLE --rsh= argument; if it is
     # not quoted, the shell splits it and every ssh option (-F, -o ..., -i ...)
     # is handed to rsync instead of ssh.
     scripts = _render_both(tmp_path)
+
+    def _rsync_tokens(scriptlines: list[str]) -> list[str]:
+        line = next(each for each in scriptlines if each.startswith("rsync "))
+        return shlex.split(line)
+
     for name, script in scripts.items():
-        tokens = _rsync_tokens(script)
+        tokens = _rsync_tokens(script.splitlines())
         rsh = [t for t in tokens if t.startswith("--rsh=")]
         assert len(rsh) == 1, (name, tokens)
         # The transport options live INSIDE that one token, not as bare argv.
@@ -69,17 +78,6 @@ def test_rendered_rsh_survives_shell_tokenisation(tmp_path: Path) -> None:
         assert "-i $CERT" in rsh[0]
         for leaked in ("-F", "none", "-o", "BatchMode=yes", "-i"):
             assert leaked not in tokens, (name, leaked, tokens)
-
-
-def _rsync_tokens(script: str) -> list[str]:
-    line = next(
-        each for each in script.splitlines() if each.startswith("rsync ")
-    )
-    return shlex.split(line)
-
-
-def _rendered(tmp_path: Path, name: str) -> str:
-    return _render_both(tmp_path)[name]
 
 
 def _render_both(tmp_path: Path) -> dict[str, str]:
@@ -204,14 +202,22 @@ def test_interactive_renders_scripts_for_a_local_job(
     # `from_name_and_config` builds the rsync job, whose cert client this
     # replaces; rendering never uses it, but it must still be constructed.
     expect(ssh_ca).Client.with_args(_ssh(tmp_path)).and_return(client).once()
+
+    def _is_script_dir(path: Path) -> bool:
+        scripts = ("dump.sh", "restore.sh")
+        return all((path / name).is_file() for name in scripts)
+
     expect(os).chdir.with_args_validator(_is_script_dir).once()
     monkeypatch.setenv("SHELL", SHELL)
     expect(os).execvp.with_args(SHELL, [SHELL]).once()
 
     result = _run(tmp_path, ("interactive", "mine"))
-
     assert result.exit_code == 0, result.output
-    rendered = _rendered_dir(result.output)
+
+    prefix = "Debug scripts for mine written to "
+    lines = result.output.splitlines()
+    line = next(each for each in lines if each.startswith(prefix))
+    rendered = Path(line.removeprefix(prefix).rstrip("."))
     try:
         assert (rendered / "dump.sh").is_file()
         assert (rendered / "restore.sh").is_file()
@@ -232,10 +238,8 @@ def test_issue_cert_mints_for_a_local_job(tmp_path: Path) -> None:
     ).once()
     out_dir = tmp_path / "run"
 
-    result = _run(
-        tmp_path,
-        ("interactive-issue-cert", "mine", "--out-dir", str(out_dir)),
-    )
+    argv = ("interactive-issue-cert", "mine", "--out-dir", str(out_dir))
+    result = _run(tmp_path, argv)
 
     assert result.exit_code == 0, result.output
     dest = out_dir / "clan-destiny-backups-mine-cert.pub"
@@ -244,30 +248,15 @@ def test_issue_cert_mints_for_a_local_job(tmp_path: Path) -> None:
     assert dest.is_file()
 
 
-def _is_script_dir(path: Path) -> bool:
-    return all((path / name).is_file() for name in ("dump.sh", "restore.sh"))
-
-
-def _rendered_dir(output: str) -> Path:
-    prefix = "Debug scripts for mine written to "
-    line = next(each for each in output.splitlines() if each.startswith(prefix))
-    return Path(line.removeprefix(prefix).rstrip("."))
-
-
 def _run(tmp_path: Path, argv: tuple[str, ...]) -> Result:
     # Drive the real CLI group so `config.load` and the root
     # `--config-path` param (which `interactive` reads back) are exercised
     # too. mix_stderr is gone in click 8.2: `output` already holds both.
     config_path = tmp_path / "clan-destiny-backups.json"
-    config_path.write_text(_fleet_config(tmp_path).model_dump_json())
-    return CliRunner().invoke(__main__.main, ["-c", str(config_path), *argv])
-
-
-def _fleet_config(tmp_path: Path) -> config.Config:
-    # One job this host owns and one it does not, as every host now carries.
-    return config.Config(
+    fleet_config = config.Config(
         fqdn=FQDN,
         ssh=_ssh(tmp_path),
+        # One job this host owns and one it does not
         jobs_by_name={
             "mine": _rsync_job(),
             "theirs": config.BackupJob(
@@ -280,3 +269,5 @@ def _fleet_config(tmp_path: Path) -> config.Config:
             ),
         },
     )
+    config_path.write_text(fleet_config.model_dump_json())
+    return CliRunner().invoke(__main__.main, ["-c", str(config_path), *argv])

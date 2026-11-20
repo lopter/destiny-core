@@ -36,6 +36,73 @@ PEER = "peer.kalessin.fr"
 OTHER = "other.kalessin.fr"
 
 
+@pytest.fixture
+def test_config(tmp_path: Path) -> config.Config:
+    def _write(path: Path, text: str) -> Path:
+        path.write_text(text)
+        return path
+
+    restic_cache_dir = tmp_path / "cache"
+    restic_cache_dir.mkdir(exist_ok=True)
+    return config.Config(
+        fqdn=FQDN,
+        restic=config.Restic(
+            cache_dir=restic_cache_dir,
+            b2=config.B2(
+                bucket="restic-test",
+                key_id_path=_write(tmp_path / "b2-key-id", "key-id"),
+                application_key_path=_write(tmp_path / "b2-app-key", "app-key"),
+            ),
+        ),
+        ssh=config.SSH(
+            ca=config.OpenBao(
+                addr="https://vault.test:8200",
+                role_id_path=_write(tmp_path / "role-id", "r"),
+                secret_id_path=_write(tmp_path / "secret-id", "s"),
+                engine_path="ssh-backups-ca",
+                signer_role="sshd-agent",
+                public_key_path="/abs/ca.pub",
+            ),
+            public_key_path=_write(tmp_path / "host.pub", "ssh-ed25519 AAAA h"),
+            private_key_path=_write(tmp_path / "host", "priv"),
+        ),
+        jobs_by_name={
+            "rsync_local": config.BackupJob(
+                type=config.BackupType.RSYNC,
+                direction=config.BackupDirection.PUSH,
+                local_host=FQDN,
+                local_path="/srv/data/",
+                remote_host=PEER,
+                remote_path="/backups/data/",
+            ),
+            "zfs_local": config.BackupJob(
+                type=config.BackupType.ZFS,
+                direction=config.BackupDirection.PUSH,
+                local_host=FQDN,
+                local_path="tank/source",
+                remote_host=PEER,
+                remote_path="tank/backup",
+            ),
+            "b2_local": config.BackupJob(
+                type=config.BackupType.RESTIC_B2,
+                direction=config.BackupDirection.PUSH,
+                local_host=FQDN,
+                local_path="/srv/db",
+                retention="6m",
+                password_path=_write(tmp_path / "pw", "secret"),
+            ),
+            "rsync_theirs": config.BackupJob(
+                type=config.BackupType.RSYNC,
+                direction=config.BackupDirection.PUSH,
+                local_host=OTHER,
+                local_path="/srv/elsewhere/",
+                remote_host=PEER,
+                remote_path="/backups/elsewhere/",
+            ),
+        },
+    )
+
+
 class RejectCase(NamedTuple):
     job_name: str
     # Every fragment must appear in the message, so a case pins the whole
@@ -67,10 +134,11 @@ _REJECTED: dict[str, RejectCase] = {
 @pytest.mark.parametrize(
     "case", tuple(_REJECTED.values()), ids=tuple(_REJECTED)
 )
-def test_from_name_and_config_rejects(case: RejectCase, tmp_path: Path) -> None:
-    cfg = _cfg(tmp_path)
+def test_from_name_and_config_rejects(
+    case: RejectCase, test_config: config.Config
+) -> None:
     with pytest.raises(ValueError) as excinfo:
-        BackupJob.from_name_and_config(case.job_name, cfg)
+        BackupJob.from_name_and_config(case.job_name, test_config)
     message = str(excinfo.value)
     for fragment in case.fragments:
         assert fragment in message
@@ -110,18 +178,18 @@ _DISPATCHED: dict[str, DispatchCase] = {
     "case", tuple(_DISPATCHED.values()), ids=tuple(_DISPATCHED)
 )
 def test_from_name_and_config_dispatches_on_type(
-    case: DispatchCase, tmp_path: Path
+    case: DispatchCase, test_config: config.Config
 ) -> None:
-    cfg = _cfg(tmp_path)
     if case.needs_ssh_ca:
         # Inside this branch the construction IS required: an SSH-transport
         # job that stopped building its cert client would still satisfy the
         # asserts below, and only the verified call count catches it.
         client = InstanceDouble("clan_destiny.backups.ssh_ca.Client")
-        expect(ssh_ca).Client.with_args(cfg.ssh).and_return(client).once()
+        ssh_config = test_config.ssh
+        expect(ssh_ca).Client.with_args(ssh_config).and_return(client).once()
     else:
         expect(ssh_ca).Client.never()
-    job = BackupJob.from_name_and_config(case.job_name, cfg)
+    job = BackupJob.from_name_and_config(case.job_name, test_config)
     assert isinstance(job, case.expected_class)
     assert job.name == case.job_name
     assert job.type is case.expected_type
@@ -133,86 +201,3 @@ def test_from_name_and_config_reports_an_empty_config() -> None:
     cfg = config.Config(fqdn=FQDN, jobs_by_name={})
     with pytest.raises(ValueError, match=r"this config lists: \(none\)"):
         BackupJob.from_name_and_config("nope", cfg)
-
-
-# --------------------------------------------------------------------------- #
-# Construction helpers. One config holds a local job of each of the three
-# types plus a job this host does not own, so both tables above read from the
-# same fleet-wide table a real host would carry.
-# --------------------------------------------------------------------------- #
-
-
-def _cfg(tmp_path: Path) -> config.Config:
-    return config.Config(
-        fqdn=FQDN,
-        restic=_restic(tmp_path),
-        ssh=_ssh(tmp_path),
-        jobs_by_name={
-            "rsync_local": config.BackupJob(
-                type=config.BackupType.RSYNC,
-                direction=config.BackupDirection.PUSH,
-                local_host=FQDN,
-                local_path="/srv/data/",
-                remote_host=PEER,
-                remote_path="/backups/data/",
-            ),
-            "zfs_local": config.BackupJob(
-                type=config.BackupType.ZFS,
-                direction=config.BackupDirection.PUSH,
-                local_host=FQDN,
-                local_path="tank/source",
-                remote_host=PEER,
-                remote_path="tank/backup",
-            ),
-            "b2_local": config.BackupJob(
-                type=config.BackupType.RESTIC_B2,
-                direction=config.BackupDirection.PUSH,
-                local_host=FQDN,
-                local_path="/srv/db",
-                retention="6m",
-                password_path=_write(tmp_path / "pw", "secret"),
-            ),
-            "rsync_theirs": config.BackupJob(
-                type=config.BackupType.RSYNC,
-                direction=config.BackupDirection.PUSH,
-                local_host=OTHER,
-                local_path="/srv/elsewhere/",
-                remote_host=PEER,
-                remote_path="/backups/elsewhere/",
-            ),
-        },
-    )
-
-
-def _restic(tmp_path: Path) -> config.Restic:
-    cache_dir = tmp_path / "cache"
-    cache_dir.mkdir(exist_ok=True)
-    return config.Restic(
-        cache_dir=cache_dir,
-        b2=config.B2(
-            bucket="restic-test",
-            key_id_path=_write(tmp_path / "b2-key-id", "key-id"),
-            application_key_path=_write(tmp_path / "b2-app-key", "app-key"),
-        ),
-    )
-
-
-def _ssh(tmp_path: Path) -> config.SSH:
-    return config.SSH(
-        ca=config.OpenBao(
-            addr="https://vault.test:8200",
-            role_id_path=_write(tmp_path / "role-id", "r"),
-            secret_id_path=_write(tmp_path / "secret-id", "s"),
-            engine_path="ssh-backups-ca",
-            signer_role="sshd-agent",
-            public_key_path="/abs/ca.pub",
-        ),
-        public_key_path=_write(tmp_path / "host.pub", "ssh-ed25519 AAAA h"),
-        private_key_path=_write(tmp_path / "host", "priv"),
-    )
-
-
-def _write(path: Path, text: str) -> Path:
-    # The FilePath fields must name a file that exists.
-    path.write_text(text)
-    return path

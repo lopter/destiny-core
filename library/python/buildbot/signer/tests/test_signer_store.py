@@ -235,10 +235,6 @@ def test_a_transport_failure_is_an_error(
     assert HOST.host in str(caught.value)
 
 
-def _python(code: str) -> list[str]:
-    return [sys.executable, "-I", "-c", code]
-
-
 def test_run_bounded_returns_what_the_command_wrote() -> None:
     done = build_host.run_bounded(
         _python(
@@ -285,6 +281,10 @@ def test_run_bounded_kills_a_command_past_its_deadline() -> None:
             timeout_sec=0.5,
             max_stdout=16,
         )
+
+
+def _python(code: str) -> list[str]:
+    return [sys.executable, "-I", "-c", code]
 
 
 def test_the_record_of_another_commit_is_a_failure() -> None:

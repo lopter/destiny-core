@@ -13,6 +13,7 @@ import smtplib
 
 import pytest
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from dobles import expect, InstanceDouble  # type: ignore[import-untyped]
@@ -22,43 +23,6 @@ from clan_destiny.backups import config, email, orchestrator
 from clan_destiny.backups.result import BackupResult
 
 FQDN = "h.test"
-
-
-def _capture_sent(result: BackupResult | None, subject: str) -> str:
-    """Run send_status_email with smtplib.SMTP stubbed; return the raw
-    message string handed to sendmail (the actually-sent bytes)."""
-    sent: list[str] = []
-    smtp = InstanceDouble("smtplib.SMTP")
-    expect(smtplib).SMTP.with_args("localhost").and_return(smtp).once()
-
-    def capture(from_addr: str, to_addr: str, msg: str) -> dict[str, object]:
-        sent.append(msg)
-        return {}
-
-    expect(smtp).sendmail.and_return_result_of(capture).once()
-    email.send_status_email(subject, result)
-    assert len(sent) == 1
-    return sent[0]
-
-
-def _cfg(**jobs: config.BackupJob) -> config.Config:
-    # _select_jobs only reads `fqdn` and `jobs_by_name`; bypass the model's
-    # cross-field `ssh required` validator (which is covered in test_config)
-    # so these pure selection tests need not build a real SSH/OpenBao block.
-    return config.Config.model_construct(
-        fqdn=FQDN, jobs_by_name=dict(jobs), restic=None, ssh=None
-    )
-
-
-def _rsync(local_host: str, remote_host: str) -> config.BackupJob:
-    return config.BackupJob(
-        type=config.BackupType.RSYNC,
-        direction=config.BackupDirection.PUSH,
-        local_host=local_host,
-        local_path="/srv/data",
-        remote_host=remote_host,
-        remote_path="/backups/data",
-    )
 
 
 def test_select_local_jobs_only() -> None:
@@ -108,6 +72,26 @@ def test_select_filter_reports_every_foreign_job() -> None:
     assert FQDN in message
 
 
+def _cfg(**jobs: config.BackupJob) -> config.Config:
+    # _select_jobs only reads `fqdn` and `jobs_by_name`; bypass the model's
+    # cross-field `ssh required` validator (which is covered in test_config)
+    # so these pure selection tests need not build a real SSH/OpenBao block.
+    return config.Config.model_construct(
+        fqdn=FQDN, jobs_by_name=dict(jobs), restic=None, ssh=None
+    )
+
+
+def _rsync(local_host: str, remote_host: str) -> config.BackupJob:
+    return config.BackupJob(
+        type=config.BackupType.RSYNC,
+        direction=config.BackupDirection.PUSH,
+        local_host=local_host,
+        local_path="/srv/data",
+        remote_host=remote_host,
+        remote_path="/backups/data",
+    )
+
+
 def test_email_tolerates_missing_capture_files(tmp_path: Path) -> None:
     # result.run is always present but its capture files may not exist (the
     # transfer never ran). send_status_email must not raise.
@@ -125,9 +109,12 @@ def test_email_attaches_present_captures(tmp_path: Path) -> None:
     email.send_status_email("subject", result)  # must not raise
 
 
-def test_email_unran_job(tmp_path: Path) -> None:
+def test_email_unran_job() -> None:
     # result is None: the job could not run (e.g. unmounted filesystem).
-    email.send_status_email("subject", None, exec_log=["not mounted"])
+    raw = _capture_sent(None, "subject", exec_log=["not mounted"])
+    body = _text_body(raw)
+    assert "not mounted" in body
+    assert "The backup job could not run." in body
 
 
 def test_email_subject_passthrough(tmp_path: Path) -> None:
@@ -136,15 +123,6 @@ def test_email_subject_passthrough(tmp_path: Path) -> None:
     subject = "rsync backup job #etke succeeded (push by ashpool)"
     raw = _capture_sent(result, subject)
     assert message_from_string(raw)["Subject"] == subject
-
-
-def _text_body(raw: str) -> str:
-    for part in message_from_string(raw).walk():
-        if part.get_content_type() == "text/plain":
-            payload = part.get_payload(decode=True)
-            assert isinstance(payload, bytes)
-            return payload.decode()
-    raise AssertionError("no text/plain part")
 
 
 def test_email_body_has_no_source_path_footer(tmp_path: Path) -> None:
@@ -158,3 +136,33 @@ def test_email_body_has_no_source_path_footer(tmp_path: Path) -> None:
     assert "/clan_destiny/backups/" not in body
     # The signature names the host instead, with no path leak.
     assert "clan-destiny-backups on " in body
+
+
+def _capture_sent(
+    result: BackupResult | None,
+    subject: str,
+    exec_log: Sequence[str] | None = None,
+) -> str:
+    """Run send_status_email with smtplib.SMTP stubbed; return the raw
+    message string handed to sendmail (the actually-sent bytes)."""
+    sent: list[str] = []
+    smtp = InstanceDouble("smtplib.SMTP")
+    expect(smtplib).SMTP.with_args("localhost").and_return(smtp).once()
+
+    def capture(from_addr: str, to_addr: str, msg: str) -> dict[str, object]:
+        sent.append(msg)
+        return {}
+
+    expect(smtp).sendmail.and_return_result_of(capture).once()
+    email.send_status_email(subject, result, exec_log=exec_log)
+    assert len(sent) == 1
+    return sent[0]
+
+
+def _text_body(raw: str) -> str:
+    for part in message_from_string(raw).walk():
+        if part.get_content_type() == "text/plain":
+            payload = part.get_payload(decode=True)
+            assert isinstance(payload, bytes)
+            return payload.decode()
+    raise AssertionError("no text/plain part")
