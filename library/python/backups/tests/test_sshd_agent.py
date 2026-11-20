@@ -15,6 +15,7 @@ Two layers:
 
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -270,10 +271,12 @@ def agent_config(tmp_path: Path, ssh_config: config.SSH) -> Path:
 
 
 @pytest.fixture
-def signer_force_command(cli_path: Path, agent_config: Path) -> str:
+def signer_force_command(agent_config: Path) -> str:
     # OVERRIDE of the conftest fixture: the forced command reads the agent
-    # config, so sshd-agent on the server uses job1's definition.
-    return f"{cli_path} -c {agent_config} sshd-agent"
+    # config, so sshd-agent on the server uses job1's definition. The path
+    # check is not under test here (see test_is_mounted.py).
+    agent = Path(__file__).parent / "data" / "sshd_agent_healthy_path.py"
+    return f"{sys.executable} {agent} -c {agent_config} sshd-agent"
 
 
 def test_sshd_agent_end_to_end(
@@ -314,8 +317,8 @@ def test_sshd_agent_end_to_end(
             )
         )
         # Disable strict host-key checking for the loopback sshd, and forward
-        # PYTHONPATH so the forced `clan-destiny-backups sshd-agent` on the
-        # server can import the package + its deps (sshd_config.in has
+        # PYTHONPATH so the forced `sshd-agent` on the server can import the
+        # package + its deps (sshd_config.in has
         # `AcceptEnv PYTHONPATH`). Rewrite the --rsh token in place.
         for idx, tok in enumerate(cmd):
             if tok.startswith("--rsh="):
