@@ -273,7 +273,7 @@ path.
 |---|---|
 | `repository` | what every reference is resolved against: `repository` of `library/nix/ci/ownership.nix`. A request cannot give it |
 | `flakeAttr` | `nixosConfigurations` |
-| `nonMachinesPattern` | the names of `flakeAttr` that are not machines (§8.7); optional, and the module does not render it |
+| `nonMachinesPattern` | the names of `flakeAttr` that are not machines (§8.7): the `nonMachinesPattern` option of the module, whose default is `nixos-installer-.*` |
 | `workers`, `maxMemorySizeMib` | the budget above |
 | `gcRootsDir` | `/var/lib/clan-evaluator/gcroots`; the per-commit roots of §10.5 are in `<gcRootsDir>/<commit>`, kept with the commit's record (§8.6) |
 | `stateDir` | `/var/lib/clan-evaluator`; the per-commit standard error logs (§8.9) are in `<stateDir>/logs` |
@@ -691,12 +691,15 @@ machines of the clan: the installer images of clan-destiny's
 `flake.nix`, named `nixos-installer-<variant>`, are in
 `nixosConfigurations` and in no ownership table. The pattern is a field
 of the evaluator's configuration and is optional; with no pattern every
-name is kept. The clan-destiny module renders no pattern, so the
-evaluator sends those names too. The evaluation step then removes the
-machines the master knows (every row of the ownership table, built or
-not) and reports the rest in an `unknown` log with WARNINGS (§9.4), so
-a configuration that is neither a machine of the table nor covered by a
-pattern is reported on every push.
+name is kept. The clan-destiny module always renders one: its
+`nonMachinesPattern` option has the default `nixos-installer-.*`
+(clan-destiny, `library/nix/nixosModules/ci/clan-evaluator.nix:129-139`),
+so the evaluator does not send the names of the installer images. The
+evaluation step then removes the machines the master knows (every row
+of the ownership table, built or not) and reports the rest in an
+`unknown` log with WARNINGS (§9.4). A configuration that is neither a
+machine of the table nor covered by the pattern is thus reported on
+every push.
 
 These names are text from the evaluated commit. The field is therefore
 not a `MachineName`; it is clamped to 512 bytes

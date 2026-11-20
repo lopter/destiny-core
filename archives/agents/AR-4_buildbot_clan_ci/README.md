@@ -103,7 +103,6 @@ Work that this design does not specify and does not depend on:
 | Follow-up | Where |
 |---|---|
 | a suspend policy for the build host. No module implements one; §6.1 is the contract that such a policy must honour | §6.1 |
-| the clan-destiny evaluator module does not set the pattern that excludes the configurations that are not machines, so an evaluation reports them as unknown | §8.7 |
 | no clan vars generator sets `validation`, so the vars gate does not see a change to the script or to an interpolated input of a generator | §11.7, §16.30 |
 | a sandbox for each run of the evaluator. It is revisited before a machine owner gets push access | §16.6, §20.3 |
 | a staged rollout of a push of the administrator, with a canary machine first | §16.27 |

@@ -167,10 +167,11 @@ list: it gives WARNINGS with an `absent` log for a machine that the
 commit removed, and with an `unknown` log for a machine that the commit
 added (§9.4). Both logs end with "The machine list of this master is
 older than the commit". Both stop with the restart, once the master's
-host runs that commit or a newer one. The `unknown` log also names the
-configurations of the flake that are in no ownership table, the
-installer images `nixos-installer-<variant>`, on every push (§8.7):
-those names are not a sign of a pending restart.
+host runs that commit or a newer one. The `unknown` log does not name
+the installer images `nixos-installer-<variant>`, because the pattern
+of the evaluator excludes them (§8.7). A configuration of the flake
+that is in no ownership table and that the pattern does not match is
+named on every push: that name is not a sign of a pending restart.
 
 **Is a restart pending?** On the master's host, compare the settings
 path the running process holds with the one the unit names:
