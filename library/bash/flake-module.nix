@@ -85,26 +85,104 @@
 
       packages.claude-sandbox = pkgs.writeShellApplication {
         name = "claude-sandbox";
-        runtimeInputs = with pkgs; [ bubblewrap ];
+        runtimeInputs = with pkgs; [
+          bubblewrap
+          coreutils
+          gawk
+          gnused
+          passt
+        ];
         text = ''
           : "''${SHARED_CLAUDE_TMP:?"Please set SHARED_CLAUDE_TMP to a directory you wanna share with claude."}"
+
+          # Link-local address that pasta forwards to the host resolver.
+          dns_forward=169.254.1.1
+
+          # pasta does not give file descriptors other than stdio to its
+          # command, and maps the user to uid 0. Thus this script runs again
+          # under pasta with the host uid and gid, and only then starts bwrap.
+          if [ -z "''${_CLAUDE_SANDBOX_UID:-}" ]; then
+              [ -c /dev/net/tun ] || {
+                  printf >&2 "%s: /dev/net/tun is missing, pasta needs it to give the sandbox its own network namespace\n" "$(basename "$0")"
+                  exit 1
+              }
+              dns_host="$(awk '$1 == "nameserver" { print $2; exit }' /etc/resolv.conf)"
+              [ -n "$dns_host" ] || {
+                  printf >&2 "%s: no nameserver in /etc/resolv.conf, the sandbox needs one to resolve names\n" "$(basename "$0")"
+                  exit 1
+              }
+
+              _CLAUDE_SANDBOX_UID="$(id -u)"
+              _CLAUDE_SANDBOX_GID="$(id -g)"
+              export _CLAUDE_SANDBOX_UID _CLAUDE_SANDBOX_GID
+              exec pasta \
+                  --config-net \
+                  --quiet \
+                  --tcp-ports none \
+                  --udp-ports none \
+                  --tcp-ns none \
+                  --udp-ns none \
+                  --map-host-loopback none \
+                  --dns-forward "$dns_forward" \
+                  --dns-host "$dns_host" \
+                  -- "''${BASH_SOURCE[0]}" "$@"
+          fi
+          uid="$_CLAUDE_SANDBOX_UID"
+          gid="$_CLAUDE_SANDBOX_GID"
+          unset _CLAUDE_SANDBOX_UID _CLAUDE_SANDBOX_GID
+
+          resolv_conf_path="$(realpath /etc/resolv.conf)"
+          resolv_conf="$(sed '/^nameserver/d' /etc/resolv.conf; printf 'nameserver %s\n' "$dns_forward")"
+
+          current_system="$(readlink /run/current-system)" || {
+              printf >&2 "%s: /run/current-system is not a symlink, this sandbox expects a NixOS host\n" "$(basename "$0")"
+              exit 1
+          }
 
           extra_args=()
           if [ -n "''${CLAUDE_SANDBOX_BWRAP_ARGS:-}" ]; then
               mapfile -t extra_args <<< "$CLAUDE_SANDBOX_BWRAP_ARGS"
           fi
 
+          run_args=()
+          if [ -n "''${CLAUDE_SANDBOX_RUN_PATHS:-}" ]; then
+              mapfile -t run_paths <<< "$CLAUDE_SANDBOX_RUN_PATHS"
+              for run_path in "''${run_paths[@]}"; do
+                  [ -n "$run_path" ] || continue
+                  run_path="$(realpath --canonicalize-missing --no-symlinks "$run_path")"
+                  case "$run_path" in
+                      /run/*) ;;
+                      *)
+                          printf >&2 "%s: %s in CLAUDE_SANDBOX_RUN_PATHS is not under /run, use CLAUDE_SANDBOX_BWRAP_ARGS to expose other paths\n" \
+                              "$(basename "$0")" "$run_path"
+                          exit 1
+                          ;;
+                  esac
+                  run_args+=(--ro-bind-try "$run_path" "$run_path")
+              done
+          fi
+
+          # "--symlink ../run /var/run": glibc finds the nscd socket through /var/run.
           exec bwrap \
+              --unshare-user \
+              --uid "$uid" \
+              --gid "$gid" \
               --ro-bind /nix /nix \
               --ro-bind /etc /etc \
-              --ro-bind /run /run \
+              --tmpfs /run \
+              --symlink "$current_system" /run/current-system \
+              --ro-bind /run/wrappers /run/wrappers \
+              --ro-bind /run/nscd /run/nscd \
+              --symlink ../run /var/run \
+              --ro-bind-data 3 "$resolv_conf_path" \
+              "''${run_args[@]}" \
               --ro-bind /bin /bin \
               --ro-bind /usr/bin /usr/bin \
               --proc /proc \
               --dev /dev \
               --dev-bind-try /dev/kvm /dev/kvm \
               --tmpfs "$HOME" \
-              --tmpfs "/run/user/$(id -u)" \
+              --tmpfs "/run/user/$uid" \
               --bind "$SHARED_CLAUDE_TMP" /tmp \
               --bind "$HOME/../syncthing/archives/claude" "$HOME/archives/claude" \
               --bind "$HOME/../syncthing/archives/projs" "$HOME/archives/projs" \
@@ -127,7 +205,8 @@
               "''${extra_args[@]}" \
               --unshare-pid \
               --die-with-parent \
-              -- "$@"
+              -- "$@" \
+              3<<< "$resolv_conf"
         '';
       };
 
@@ -149,6 +228,13 @@
               --dev-bind-try /dev/dri /dev/dri \
           )"
           export CLAUDE_SANDBOX_BWRAP_ARGS
+
+          CLAUDE_SANDBOX_RUN_PATHS="$(printf '%s\n' \
+              ''${CLAUDE_SANDBOX_RUN_PATHS:+"$CLAUDE_SANDBOX_RUN_PATHS"} \
+              /run/opengl-driver \
+              /run/opengl-driver-32 \
+          )"
+          export CLAUDE_SANDBOX_RUN_PATHS
           exec ${pkgs.lib.getExe config.packages.claude-sandbox} "$@"
         '';
       };
