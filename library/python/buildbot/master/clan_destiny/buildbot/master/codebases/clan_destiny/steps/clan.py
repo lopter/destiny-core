@@ -113,7 +113,7 @@ class _Candidate:
         self.number: int = int(build["number"])
         self.properties = properties
         toplevel = _property(properties, PROPERTY_NIX_OUT_PATH)
-        self.toplevel: str = toplevel if isinstance(toplevel, str) else ""
+        self.toplevel: str = toplevel if toplevel is not None else ""
         self.signed = PROPERTY_NIX_SIGNED_BY in properties
 
 
@@ -287,7 +287,7 @@ class ResolveDeployInputs(buildstep.BuildStep):
             PROPERTY_CLAN_SOURCE_BUILD, candidate.number, self.name
         )
         commit = _property(properties, PROPERTY_NIX_COMMIT)
-        if isinstance(commit, str):
+        if commit is not None:
             self.setProperty(PROPERTY_NIX_COMMIT, commit, self.name)
         generation = _property(
             properties, PROPERTY_MASTER_EVALUATING_GENERATION
@@ -580,7 +580,7 @@ class Deploy(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
         """
         assert self.master is not None
         source = self.getProperty(PROPERTY_CLAN_SOURCE_BUILD)
-        if not isinstance(source, int):
+        if source is None:
             raise buildstep.BuildStepFailed(
                 "this deployment does not say which pipeline build it "
                 f"came from ({PROPERTY_CLAN_SOURCE_BUILD} is not set), so "
