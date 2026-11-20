@@ -40,6 +40,7 @@ BUILDER_EVAL_FAILED = "eval-failed"
 
 SCHEDULER_PUSH = "push"
 SCHEDULER_EVAL_FAILED = f"{SCHEDULER_CLAN_TRIGGER_PREFIX}{BUILDER_EVAL_FAILED}"
+SCHEDULER_TRIGGER_EVAL = f"{SCHEDULER_CLAN_TRIGGER_PREFIX}{BUILDER_EVAL}"
 
 #: The prefix of the pipeline scheduler names. The evaluation step adds
 #: the machine name to it, as `scheduler_trigger_build_name` does.

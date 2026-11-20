@@ -6,6 +6,7 @@
 
 from typing import Any
 
+import pytest
 from buildbot.process import buildstep
 
 from clan_destiny.buildbot.master.codebases.clan_destiny import (
@@ -15,21 +16,50 @@ from clan_destiny.buildbot.master.codebases.clan_destiny import (
 from clan_destiny.buildbot.master.codebases.clan_destiny.factories import (
     deploy as factories_deploy,
 )
+from clan_destiny.buildbot.master.constants.clan import (
+    PROPERTY_GENERATION as PROPERTY_CLAN_GENERATION,
+)
+
+from . import fixtures
+
+#: A built machine that is not the machine of the master.
+OTHER_MACHINE = "wks-aaa-owned"
 
 
-def _deployment() -> list[Any]:
+def _deployment(machine: str = OTHER_MACHINE) -> list[Any]:
     """Return the step factories of the deployment of one built machine."""
-    machine, entry = next(iter(sorted(tables.Ownership.built())))
-    build = factories_deploy.initialize(machine=machine, target=entry.target)
+    target = dict(tables.Ownership.built())[machine].target
+    build = factories_deploy.initialize(machine=machine, target=target)
     return list(build.steps)
 
 
-def _names() -> list[str]:
-    return [step.step_class.__name__ for step in _deployment()]
+_STEPS: dict[str, tuple[str, list[str]]] = {
+    "other-machine": (
+        OTHER_MACHINE,
+        ["ResolveDeployInputs", "DeployProbe", "Deploy"],
+    ),
+    "master-machine": (
+        fixtures.MASTER_MACHINE,
+        ["ResolveDeployInputs", "DeployProbe", "Deploy", "Reevaluate"],
+    ),
+}
 
 
-def test_a_deployment_resolves_probes_and_activates() -> None:
-    assert _names() == ["ResolveDeployInputs", "DeployProbe", "Deploy"]
+@pytest.mark.parametrize(
+    ("machine", "expected"), tuple(_STEPS.values()), ids=tuple(_STEPS)
+)
+def test_the_steps_of_a_deployment(machine: str, expected: list[str]) -> None:
+    names = [step.step_class.__name__ for step in _deployment(machine)]
+    assert names == expected
+
+
+def test_the_master_s_machine_evaluates_again_after_an_activation() -> None:
+    reevaluate = _deployment(fixtures.MASTER_MACHINE)[-1]
+    assert reevaluate.kwargs["scheduler"] == constants.SCHEDULER_TRIGGER_EVAL
+    assert reevaluate.kwargs["codebase"] == constants.CODEBASE
+    activated = reevaluate.kwargs["doStepIf"]
+    assert activated(_FakeStep({})) is False
+    assert activated(_FakeStep({PROPERTY_CLAN_GENERATION: 42})) is True
 
 
 def test_every_conditional_step_defaults_to_not_running() -> None:
@@ -53,7 +83,7 @@ def test_every_conditional_step_defaults_to_not_running() -> None:
 
 def test_the_activation_checks_against_its_own_pipeline() -> None:
     """The superseded check reads the pipeline builder of the machine."""
-    machine, _entry = next(iter(sorted(tables.Ownership.built())))
+    machine = OTHER_MACHINE
     deploy = _deployment()[-1]
     probe = _deployment()[1]
     assert deploy.kwargs["pipeline_builder"] == (

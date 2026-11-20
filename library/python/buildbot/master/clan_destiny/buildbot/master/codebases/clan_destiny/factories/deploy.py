@@ -14,6 +14,7 @@ offline or when the vars gate found problems.
 from buildbot import locks
 from buildbot.process import buildstep, factory, properties, results
 
+from clan_destiny.buildbot.master import settings as master_settings
 from clan_destiny.buildbot.master.codebases.clan_destiny import (
     constants,
     settings,
@@ -25,10 +26,16 @@ from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_GATE_OK as PROPERTY_CLAN_GATE_OK,
 )
 from clan_destiny.buildbot.master.constants.clan import (
+    PROPERTY_GENERATION as PROPERTY_CLAN_GENERATION,
+)
+from clan_destiny.buildbot.master.constants.clan import (
     PROPERTY_ONLINE as PROPERTY_CLAN_ONLINE,
 )
 from clan_destiny.buildbot.master.constants.nix import (
     PROPERTY_OUT_PATH as PROPERTY_NIX_OUT_PATH,
+)
+from clan_destiny.buildbot.master.steps import (
+    generation as steps_generation,
 )
 from clan_destiny.buildbot.master.steps import utils as steps_utils
 
@@ -71,6 +78,14 @@ def initialize(*, machine: str, target: str) -> factory.BuildFactory:
             doStepIf=steps_utils.chain_do_step_if(is_online, gate_passed),
         )
     )
+    if machine == master_settings.current().host.machine:
+        build.addStep(
+            steps_generation.Reevaluate(
+                scheduler=constants.SCHEDULER_TRIGGER_EVAL,
+                codebase=constants.CODEBASE,
+                doStepIf=activated,
+            )
+        )
     return build
 
 
@@ -113,3 +128,9 @@ def gate_passed(step: buildstep.BuildStep) -> bool:
     The default is False, so the step does not deploy without a verdict.
     """
     return bool(step.getProperty(PROPERTY_CLAN_GATE_OK, False))
+
+
+def activated(step: buildstep.BuildStep) -> bool:
+    # The deploy step sets this property only when the agent confirms the
+    # activation.
+    return step.hasProperty(PROPERTY_CLAN_GENERATION)

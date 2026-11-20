@@ -6,8 +6,8 @@
 
 Each scheduler has exactly one builder, because `trigger()` starts a
 build on each builder of the scheduler. There is one scheduler for the
-pipeline and one for the deployment of each machine, and one for the
-attributes that did not evaluate.
+pipeline and one for the deployment of each machine, one for the
+attributes that did not evaluate, and one for the evaluation.
 """
 
 from collections.abc import Iterator
@@ -39,5 +39,10 @@ def initialize() -> Iterator[
     yield buildbot.schedulers.triggerable.Triggerable(
         name=constants.SCHEDULER_EVAL_FAILED,
         builderNames=[constants.BUILDER_EVAL_FAILED],
+        codebases=[constants.CODEBASE],
+    )
+    yield buildbot.schedulers.triggerable.Triggerable(
+        name=constants.SCHEDULER_TRIGGER_EVAL,
+        builderNames=[constants.BUILDER_EVAL],
         codebases=[constants.CODEBASE],
     )
