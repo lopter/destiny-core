@@ -33,7 +33,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                             .map(|nonce| {
                                 format!(
                                     "default-src 'none'; \
-                                    connect-src 'self' https://api-gateway.umami.dev/; \
+                                    connect-src 'self' https://gateway.umami.is/; \
                                     font-src 'self'; \
                                     img-src 'self' https://blogon-assets.fly.storage.tigris.dev/; \
                                     script-src 'strict-dynamic' 'nonce-{nonce}' 'wasm-unsafe-eval'; \
