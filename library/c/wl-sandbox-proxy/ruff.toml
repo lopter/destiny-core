@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+# These sources use a limit of 80 columns. Tell ruff, or treefmt formats them
+# to 88 columns.
+line-length = 80

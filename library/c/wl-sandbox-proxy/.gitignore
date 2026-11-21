@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+/wl-sandbox-proxy
+/wl-sandbox-proxy-sanitized
+/*.o
+/security-context-v1-client-protocol.h
+/security-context-v1-protocol.c
