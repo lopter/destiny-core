@@ -526,13 +526,13 @@ is the administrator's own, that buys too little.
 
 | Reaches | the pipeline itself, through a deployment of the master's host, the build host, the signer's host or a receiver |
 |---|---|
-| Bound | the master does not restart on a deployment (§4.1.1), the switch survives its ssh session (§12.5), and every step of a pipeline is safe to repeat; invariants L-6, L-7 (§18) |
+| Bound | a deployment of the master's host drains the master before it starts it again (§4.1.1), the switch survives its ssh session (§12.5), and every step of a pipeline is safe to repeat; invariants L-6, L-7, L-14 (§18) |
 | Accepted because | these hosts are machines of the clan, and a separate path for them would be a second deployment system |
 | Revisit | a staged rollout, which deploys a canary before the rest |
 
 | Host | What its deployment does to the pipeline |
 |---|---|
-| the master's host | nothing at once: `buildbot-master.service` has `restartIfChanged = false`, so the master keeps its old code, settings and tables until the administrator restarts it when idle (§20.4, §16.32) |
+| the master's host | the switch reloads `buildbot-master.service`: the master starts no new build, completes the running builds, the deployment of its own host included, and exits. systemd starts it again with the new code, settings and tables, and the master evaluates again the run that changed it (§4.1.1, §9.6). New builds wait for the drain (§16.37). A switch that restarts PostgreSQL stops the master at once instead (§16.38) |
 | the build host | `buildbot-worker` and `clan-evaluator` restart when their units change; the builds on the worker end in RETRY and run again, an evaluation in flight fails its run, and a later push or a forced evaluation brings the run back |
 | a receiver | a restart of `nix-grpc-daemon` cancels the calls in flight to it, and the client retries each for `restart-grace` from the failure (§10.1), so a copy fails only when the daemon is not back within that window or an upload past the first 4 GiB of one call has to be replayed; a restart of harmonia fails the downloads in flight from it. Those machines stop at their copy or realise step until the next run |
 | the signer's host | only requests that arrive while sshd restarts, since the signer keeps no state |
@@ -541,6 +541,12 @@ A deployment that breaks one of these hosts can break the path that
 would repair it: a build host that no longer attaches, a signer that
 refuses every request, or a master that does not start. The
 administrator then deploys the host by hand (§20.1).
+
+The master starts again with no person present, at the end of a drain
+that can last hours. A master that does not start stops the pipeline,
+and nothing reports it: the web interface does not answer, and that is
+the signal. systemd tries 5 starts in 300 seconds, then leaves the unit
+failed until an administrator acts (§20.4).
 
 **Vars are the sharpest case.** Four ssh keypairs join these hosts
 (§12.8): the deploy key, the builder key, the signer caller key and the
@@ -649,17 +655,22 @@ toplevel stays bound by
 Placing the forged path takes something like the build host's gRPC
 client certificate, or a trusted user on a receiver.
 
-## 16.32 The master runs older code than its peers until it is restarted
+## 16.32 The master runs older code than its peers until its drain ends
 
 | Reaches | evaluation, signing or deployment, stopped for as long as the master and a peer disagree on a protocol |
 |---|---|
-| Bound | readers ignore unknown fields, and a new field has a default for one revision; what is left is a change that removes, requires or reinterprets a field, or adds one to a request; invariants K-6 (§18) |
-| Accepted because | the master keeps running old code so that a deployment of its own host does not stop it (§4.1.1, §16.27) |
+| Bound | the master starts again on the new code at the end of the drain that a deployment of its host starts (§4.1.1); readers ignore unknown fields, and a new field has a default for one revision; what is left is a change that removes, requires or reinterprets a field, or adds one to a request; invariants K-6, L-14 (§18) |
+| Accepted because | the master completes its running builds before it starts again, so that a deployment of its own host does not stop them (§4.1.1, §16.27) |
 | Revisit | — |
 
 The pipeline deploys the build host, the signer's host and every
 target, and their services pick up new code when the switch restarts
-them. The master does not, until the administrator restarts it.
+them. The master picks up new code when the deployment of its own host
+has drained it. Until then it runs the older code: for the length of
+the drain, which can be hours (§16.37), and while no run deploys the
+master's host, for example when the signing policy of the pushed
+reference does not cover that host, or when its pipeline stops before
+the deployment.
 Responses and records ignore a field their reader does not know, and a
 field a revision adds has a default for the next one: `JobRecord.vars`
 defaults to `VARS_ABSENT`, "the gate did not run", which halts that
@@ -751,3 +762,60 @@ The receiver keeps its copy because a copy does not transfer a path that
 the destination holds (§10.2), and `copy-sigs` does not add a signature
 whose NAR hash differs (`src/nix/sigs.cc:70-72`). §20.19 replaces the
 copy with the build host's.
+
+## 16.37 A drain holds back every new build until the longest running build ends
+
+| Reaches | every build that is not a waited child, on every builder, from the start of the drain until the master runs again; the order and the number of the builds after the drain |
+|---|---|
+| Bound | no build fails and no request is lost: a pending request is a database row with no claim, and the master that starts again examines each builder (§4.1.1, §9.6); invariants L-14, L-16 (§18) |
+| Accepted because | the alternative is a restart that ends every running build in RETRY, the deployment of the master's host included, and a deployment that runs again is the cost that the drain removes |
+| Revisit | if the drains are long enough that pushes regularly wait for hours, for example with a cap on the length of a copy |
+
+The drain starts only the children that a running build waits for
+(§4.1.1), and no build of this design waits for its children (§9.4).
+A push during the drain is recorded, and its evaluation waits. The drain
+ends with the longest running build, and a copy to a zone cache can run
+for hours (§10.1).
+
+After the drain, the pending requests run in their usual order. Each
+`build-*` and `deploy-*` request that the first run queued runs, with the
+closure of that run. The held evaluation runs, and so does an evaluation
+that a push added during the drain: buildbot decides a collapse only
+when it adds a request (§9.6), and the two requests were added while
+one was held and the other was not. The superseded check of §12.6 keeps
+an older closure from replacing a newer one on a machine; an extra
+evaluation costs its time on the build host.
+
+A pending request for a builder that the new configuration removes stays
+in the queue, as a request for an absent worker does (§12.6), until an
+administrator cancels it.
+
+No interface of this master cancels a drain (§4.1.1). An administrator
+who does not want to wait ends the drain with `systemctl restart`, which
+ends the running builds in RETRY (§20.4).
+
+## 16.38 A switch that restarts PostgreSQL stops the master and its running builds
+
+| Reaches | every build that runs on the master when a switch of the master's host restarts PostgreSQL, the deployment of that host included |
+|---|---|
+| Bound | the builds end in RETRY and run again on the master that the switch starts; the deployment of the master's host runs again, and evaluates its run again at once (§9.6); invariants L-7, L-15 (§18) |
+| Accepted because | the master has no correct state while its database is down, and `requires` stops it before PostgreSQL stops |
+| Revisit | if buildbot retries an operation on PostgreSQL after a lost connection |
+
+The unit has `requires` and `after` `postgresql.target`, so systemd stops
+the master before it stops PostgreSQL, and starts it after PostgreSQL
+(§4.1.1). The state of the database stays consistent: the quick shutdown
+marks each running build RETRY before the master exits.
+
+`wants` in place of `requires` keeps the master running through the
+restart of PostgreSQL, and that is worse. buildbot retries a database
+operation only for the messages of MySQL and SQLite
+(`Strategy.should_retry`, `buildbot/db/enginestrategy.py:52-57`), and
+PostgreSQL uses that base strategy. A build that reaches the end of a
+step while the database is down fails in `setBuildProperties`, and the
+handler of that failure calls `setBuildProperties` again before it
+finishes the build (`Build._start_next_step_impl`,
+`buildbot/process/build.py:718-725`). The build then never finishes, and
+it stays in progress until the master stops. A drain that waits for it
+waits for ever (`BotMaster.cleanShutdown`,
+`buildbot/process/botmaster.py:158-224`).

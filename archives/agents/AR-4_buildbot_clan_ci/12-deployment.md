@@ -858,6 +858,10 @@ activation step, `Deploy`, step name `clan-deploy`, runs only when
 false, so the step does not deploy without an answer or without a vars
 verdict.
 
+The deployment builder of the machine of the master has one more step
+after the activation, which evaluates the run again when the master host
+has a new generation (§12.12).
+
 **Deployments of one machine run one at a time, and the newest wins.**
 Each deploy builder holds a master lock named `deploy-<machine>` for the
 whole build (`factories/deploy.py`, `machine_lock`), so two deployments of
@@ -905,11 +909,13 @@ of that builder, one whose result is SUCCESS or
 WARNINGS, whose `branch` property equals this build's, and which has an
 output path. The step copies the output
 path (`nix_out_path`), the vars verdict (`clan_gate_ok`,
-`clan_gate_report`) and the commit (`nix_commit`) that build recorded, and
-sets its number as
+`clan_gate_report`), the commit (`nix_commit`) and the evaluating
+generation (`master_evaluating_generation`, §9.6) that build recorded,
+and sets its number as
 `clan_source_build`, which is what the superseded check compares
-against. A newer build of that branch that ended in any other state, or
-is still running, is not a candidate. When newer builds of the branch
+against. A value that the build did not record is not set. A newer
+build of that branch that ended in any other state, or is still
+running, is not a candidate. When newer builds of the branch
 finished in another state, the step still resolves the older successful
 build, and the deployment ends WARNINGS, naming those newer builds in the
 step summary and in a `passed-over` log: the
@@ -1633,3 +1639,30 @@ copy, and the agent refuses it in step 3. `copy-sigs` would skip it as
 well (`src/nix/sigs.cc:70-72`). The closure stays refused until the
 receiver's copy is replaced: §20.19 replaces it, and §16.36 records what
 it reaches.
+
+## 12.12 The deployment of the machine of the master
+
+Invariants: L-15 (§18).
+
+The factory adds the step `Reevaluate` (`master/steps/generation.py`,
+step name `master-reevaluate`) after `Deploy`, on the deployment builder
+of `host.machine` only (`factories/deploy.py`, `initialize`). Its
+`doStepIf` is `activated`, which is true when the build has the
+property `clan_generation`. `Deploy` sets that property only when the
+agent confirms the activation (§12.3). A deployment that skips, that a
+newer build supersedes, or that fails, therefore evaluates nothing
+again. A force scheduler sets only the properties that it declares, and
+none declares `clan_generation` (§4.5.7), so a force request cannot make
+the step run.
+
+The step runs in the process of the master, on the master host, so it
+reads the file of the installed generation directly, with no command on
+the worker. §9.6 gives what it compares, what it triggers and its
+results. A FAILURE of the step makes the deployment red after an
+activation that succeeded, and the `generation` log says what failed.
+
+The switch of the master host reloads the master while this deployment
+runs (§4.1.1). The drain waits for this build, so the step runs during
+the drain, and the build ends before the master exits. When a restart
+of PostgreSQL stops the master during the switch, the deployment ends in
+RETRY, and the master that the switch starts runs it again (§9.6).

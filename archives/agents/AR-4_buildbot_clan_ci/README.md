@@ -11,7 +11,9 @@ what the signing policy of the pushed reference covers, copies the result
 to the cache host of the zone of each machine, and deploys to every
 machine whose vars are current and that is reachable. Evaluation is not
 scoped: a push reports every machine it broke, whoever owns it. Signing
-and deployment are the gate. The installation runs buildbot 4.4.0a1, a
+and deployment are the gate. A deployment that changes the master drains
+it, starts it again on the new configuration, and evaluates again the
+run that changed it. The installation runs buildbot 4.4.0a1, a
 prerelease, through a nixpkgs overlay; see §2.1 and §15.13.
 
 This specification describes the implementation. It is kept up to date
@@ -95,6 +97,9 @@ Each is recorded in the section that it governs.
 | `deploy` is an attribute of a vars file, so a shared generator sends its two halves to every machine that declares it | §15.8 |
 | `nix store repair` builds the deriver again when the substitution fails, and reports success | §20.19 |
 | `ForceScheduler` is not in `buildbot.plugins.util` | §13.2 |
+| `reloadIfChanged` writes no `X-RestartIfChanged=false`, and a switch starts a unit of its reload list that is not active | §4.1.1 |
+| buildbot collapses pending requests only when it adds one, and its default rule does not see a property that a step sets | §9.6 |
+| buildbot retries no PostgreSQL operation, and a build that loses the database at the end of a step never finishes | §16.38 |
 
 ## Follow-ups
 

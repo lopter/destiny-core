@@ -38,9 +38,10 @@ Invariants: I-5, I-6, I-9, I-11, I-13, K-3 (§18).
 | web certificate | TLS leaf from a public certificate authority | none: certbot with a DNS challenge (§4.3.2) | OpenBao, under `kv/certbot/domains/`; the vault agent of nginx writes it for nginx on the master host with mode 0400 (§4.3.3) | browsers | the DNS name of the web interface | the renewal timer of certbot (§4.3.2) | not necessary: it authorises nothing in the fleet | — |
 | nginx AppRole | OpenBao AppRole | the role is in OpenBao; its credentials are the `clan-destiny-nginx` var, which `clan-destiny vault rotate-approle` writes (§15.9) | the master host, the vault agent of nginx (§4.3.3) | OpenBao | the read of what the `nginx` policy grants, which contains the web certificate (§4.3.3) | run `clan-destiny vault rotate-approle` again (§15.9, §15.10 step 6) | revoke the secret id in OpenBao, then rotate | — |
 
-The master does not restart at a deployment
-(`restartIfChanged = false`), so a rotation of a credential that the
-master reads at its start includes a restart by hand.
+A rotation of a credential that the master reads at its start changes
+the content of a file and not its path. The settings and the unit of the
+master thus stay the same, the switch does not reload the master
+(§4.1.1), and the rotation includes a restart by hand (§20.4).
 
 **The key tables of the agent are not credentials.** They are where the
 public halves of the policy keys are on each machine. Each table comes

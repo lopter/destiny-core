@@ -8,13 +8,14 @@ SPDX-License-Identifier: GPL-3.0-only
 
 This section specifies how a push becomes builds: what the cache status
 gates, why the machines of a run need no order, which builders exist, how
-the evaluation step turns its records into pipelines, and where a pipeline
-stops.
+the evaluation step turns its records into pipelines, where a pipeline
+stops, and how a run that changes the master is evaluated again.
 
 The code is in destiny-core, in the package
 `library/python/buildbot/master/clan_destiny/buildbot/master/`. In this
-section, `steps/nix/`, `steps/utils.py` and `constants/` are relative to
-that package. `factories/`, `schedulers/`, `tables.py`, `constants.py`,
+section, `steps/nix/`, `steps/utils.py`, `steps/generation.py`,
+`builders/hold.py`, `settings.py` and `constants/` are relative to that
+package. `factories/`, `schedulers/`, `tables.py`, `constants.py`,
 `builders.py` and `authz.py` are the modules of its subpackage
 `codebases/clan_destiny/`, which is the clan-destiny codebase.
 
@@ -137,10 +138,12 @@ call adds a builder. The machine list, the zone of each machine, the
 owner of each machine and the buildable set are therefore resolved when
 `codebases.initialize()` runs, from the two tables that Nix writes
 (§4.6): the ownership table and the signing policy table. A change to
-one of them is a reconfiguration. Until the master runs with the new
-tables (§4.1.1), a push whose commit has another machine list is
-evaluated with the old list, and the evaluation step reports the
-difference (§9.4).
+one of them is a reconfiguration. The master runs the new tables after
+the deployment of its host drains it and starts it again (§4.1.1).
+Until then, a push whose commit has another machine list is evaluated
+with the old list, and the evaluation step reports the difference
+(§9.4). The run that deploys the new tables to the master host is
+evaluated again by the master that runs them (§9.6).
 
 Invariants: L-2, I-19 (§18).
 
@@ -178,7 +181,7 @@ All the builders are in the buildbot project `clan-destiny`
 
 | Builder | Worker | Purpose |
 |---|---|---|
-| `eval` | the worker of the build host | §8, the whole fleet |
+| `eval` | the worker of the build host | §8, the whole fleet. Its `canStartBuild` and `collapseRequests` hold the evaluation of §9.6 |
 | `build-<machine>` | the worker of the build host | the pipeline of one machine |
 | `deploy-<machine>` | the master-local worker | §12 |
 | `eval-failed` | the master-local worker | §8.9 |
@@ -258,8 +261,9 @@ nothing about the build of its closure.
 The trigger carries the verdict as a property and does **not** test it.
 It has `waitForFinish = False` and `updateSourceStamp = False`, and it
 sets `clan_machine`, `clan_zone`, `nix_out_path`, `nix_commit`,
-`clan_gate_ok` and `clan_source_build` (the number of this pipeline
-build) on the deployment. The condition is the `doStepIf` of the deploy
+`clan_gate_ok`, `master_evaluating_generation` (§9.6) and
+`clan_source_build` (the number of this pipeline build) on the
+deployment. The condition is the `doStepIf` of the deploy
 step itself, which is what "skipped by its own condition" means in
 §11.6. A skipped step leaves a readable row that says that a machine was
 not deployed and why. A build that is not triggered leaves nothing.
@@ -296,12 +300,12 @@ the offline check of §4.6 builds the whole configuration.
 
 Each builder that a build triggers has its own `Triggerable` scheduler,
 with that one builder in `builderNames` (`schedulers/triggerable.py`):
-`trigger-build-<machine>`, `trigger-deploy-<machine>` and
-`trigger-eval-failed`. `trigger()` schedules on every builder of the
-scheduler that it is called on, so one builder for each scheduler is the
-only shape that cannot schedule something that the caller did not ask
-for. §4.5.7 applies the same rule to the force schedulers for the same
-reason.
+`trigger-build-<machine>`, `trigger-deploy-<machine>`,
+`trigger-eval-failed`, and `trigger-eval` for the evaluation of §9.6.
+`trigger()` schedules on every builder of the scheduler that it is
+called on, so one builder for each scheduler is the only shape that
+cannot schedule something that the caller did not ask for. §4.5.7
+applies the same rule to the force schedulers for the same reason.
 
 The name `trigger-build-<machine>` is composed in the constants module
 of the codebase, by `scheduler_trigger_build_name`, and the evaluation
@@ -440,9 +444,12 @@ and the evaluation.
 With the source stamp, a trigger gives the pipeline what it builds and
 decides on, as properties: `clan_machine`, the derivation path
 (`nix_drv_path`), the output path (`nix_out_path`), the commit
-(`nix_commit`), and the vars verdict of the machine as `clan_gate_ok`,
-`clan_gate_report` and `clan_gate_error`. The step sets `nix_commit` and
-`nix_source_path` on the evaluation build itself.
+(`nix_commit`), the vars verdict of the machine as `clan_gate_ok`,
+`clan_gate_report` and `clan_gate_error`, and the running generation of
+the master as `master_evaluating_generation` (§9.6). The step sets
+`nix_commit`, `nix_source_path` and `master_evaluating_generation` on
+the evaluation build itself. It reads the generation when it starts,
+before the command, from `settings.running_generation()`.
 
 The step has three deadlines from one budget, which Nix computes from
 the worst case of the evaluator (§8.3), so the first to expire is always
@@ -504,9 +511,10 @@ on.
 ### A machine list older than the commit
 
 The step asks for the machines of the table that the master read when it
-started, and a deployment does not restart the master (§4.1.1). The
-commit of a push can therefore have another machine list than the one
-that the step asks with, in two ways, and the step reports each.
+started. The master reads a new table only after the deployment of its
+host drains it and starts it again (§4.1.1). The commit of a push can
+therefore have another machine list than the one that the step asks
+with, in two ways, and the step reports each.
 
 | Finding | Source | Log | What the step does |
 |---|---|---|---|
@@ -524,15 +532,25 @@ machine was also not in the request, so there is no record of it. The
 report replaces a run that is green while a machine of the commit has no
 build at all.
 
-Each log ends with the cause and the correction: "The machine list of
-this master is older than the commit. Deploy the host of the master from
-this commit or a newer one, then restart the master." (§20.4). Until
-then, every push gives the same warning.
+Each log ends with the cause, what occurs with no action, and the
+correction when it does not occur (`_OLD_MACHINE_LIST`): "The machine
+list of this master is older than the commit. When a pipeline deploys
+the host of the master from this commit or a newer one, the master
+starts again by itself and evaluates this reference again. If no
+pipeline deploys that host, for example because the signing policy of
+this reference does not cover it or its pipeline stopped, deploy the
+host of the master from this commit or a newer one." In the first case,
+the deployment drains the master and starts it again, and the master
+evaluates the run again with the new table (§9.6). The warning is then
+on the first evaluation only. In the second case, a deployment of the
+master host is the correction, and the restart and the new evaluation
+follow from it (§20.4). Until then, every push gives the same warning.
 
 An absence is a warning and not a failed build because nothing in the
 commit is wrong. A failed build on the `eval-failed` builder for it
 would read as an evaluation error of a machine, would occur again on
-every push until the restart, and would not say what to do.
+every push until the master runs the new table, and would not say what
+to do.
 
 The two ends can run different revisions. An evaluator older than the
 step sends neither `absent` nor `unrequested_machines`, and both have
@@ -633,3 +651,109 @@ A removal that fails gives WARNINGS, because a link that stays only uses
 disk space. The vars verdict is reported: it is a function of the
 evaluated tree and not of the closure, so it is useful also on a build
 that failed before it.
+
+## 9.6 The run that changes the master is evaluated again
+
+Invariants: L-15, L-16 (§18).
+
+A run is evaluated with the settings and the tables of the running
+master. When the same run deploys a new settings file to the master
+host, the master drains and starts again on it (§4.1.1). The master then
+evaluates that reference again, one time, with the new settings and
+tables. A push whose commit changes the machine list is thus evaluated
+with the machine list of its own commit (§9.4).
+
+**The generation.** The generation of a master is the path of its
+settings file, the value of `CLAN_DESTINY_BUILDBOT_MASTER_SETTINGS`
+(`settings.SETTINGS_PATH_VARIABLE`). The settings file, the settings
+file of the codebase and the two tables are store paths that name each
+other (§9.3), so a change of a table, of a policy or of a setting
+changes the generation. A change of the package alone does not: the
+master drains and starts again (§4.1.1), and evaluates nothing again.
+
+| Generation | Where it is read |
+|---|---|
+| running | `settings.running_generation()`, from the environment of the process. The first call that succeeds keeps the value for the life of the process, also after a `SIGHUP` |
+| installed | `settings.read_installed_generation()`, at each call, from the file that `host.installedGenerationPath` names (§4.1.1, §4.6). Whitespace around the path is ignored |
+| evaluating | the property `master_evaluating_generation`: the running generation of the master when the evaluation of the run started |
+
+**The property travels with the run.** `EvalJobs` sets
+`master_evaluating_generation` on the evaluation build and on each
+pipeline that it triggers (§9.4). The deploy trigger of the pipeline
+gives it to the deployment (§9.3). A forced deployment takes it from the
+pipeline build that it deploys, with the closure (§12.6). A forced and a
+triggered deployment thus follow one rule.
+
+**The deployment of the machine of the master compares the two.** The
+deployment builder of `host.machine` has one more step after the
+activation, `Reevaluate`, step name `master-reevaluate` (§12.12). The
+step reads the installed generation, and compares it with the
+evaluating generation of its build:
+
+| Case | Result |
+|---|---|
+| the build has no evaluating generation | SKIPPED, "the run has no generation"; nothing is triggered |
+| the two are equal | SUCCESS, "generation current"; nothing is triggered |
+| the two differ | SUCCESS. The step triggers one evaluation of the `branch` of the build on `trigger-eval`, and does not wait for it. The request has the evaluating generation of the build as `master_hold`. A `generation` log names the two generations |
+| the file cannot be read, or does not contain an absolute path | FAILURE, with a `generation` log that names the file and `host.installedGenerationPath` |
+| the buildset cannot be created | FAILURE, with a `generation` log that names the reference and tells the operator to force its evaluation |
+
+The source stamp of the request has the branch and no revision. The
+evaluator resolves the reference itself (§8.5), so the evaluation reads
+the head of the reference when it starts, and not the commit of the run.
+
+**The hold.** `builders.hold.can_start_build` is the `canStartBuild` of
+the evaluation builder. It refuses a request whose `master_hold` is equal
+to the running generation. buildbot calls it as
+`canStartBuild(builder, workerforbuilder, buildrequest)`
+(`buildbot/process/builder.py:401-402`), and a `BuildRequest` has the
+properties of its buildset (`buildbot/process/buildrequest.py:300-327`).
+The chooser removes a refused request from
+the pass and tries the next request
+(`buildbot/process/buildrequestdistributor.py:244-266`), so a held
+request does not stop the requests after it. The chooser calls the
+function before the worker is substantiated, so a held request does not
+wake the build host. A request with no `master_hold` is never held.
+
+The installed generation reaches a running master on one of two paths:
+
+- **The drain.** The deployment runs on the master that evaluated the
+  run. The step triggers during the drain. The drain does not start the
+  request (§4.1.1), and the hold refuses it in any case, because its
+  `master_hold` is the running generation. The master exits when the
+  last build ends, and the master that systemd starts runs the installed
+  generation. A pending request is a database row with no claim, so it
+  stays through the restart. The new master examines each builder when
+  it starts (`buildbot/process/botmaster.py:359`), the hold differs from
+  its running generation, and the evaluation starts.
+- **The hard stop.** A switch that restarts PostgreSQL stops the master
+  during the deployment, and the deployment ends in RETRY (§4.1.1). The
+  master that the switch starts runs the installed generation, and runs
+  the deployment again. The build has the properties of its buildset, so
+  it has the evaluating generation of the first run. The activation of
+  the same closure succeeds again, and the step triggers. The hold
+  differs from the running generation, so the evaluation starts at once.
+
+**No loop.** The evaluation that the step triggers has the installed
+generation as its evaluating generation, because that is the running
+generation of the master that runs it. Its own deployment of the machine
+of the master therefore finds the two generations equal, and triggers
+nothing.
+
+**The collapse.** When buildbot adds a request, it collapses the older
+pending requests of the builder into the new one, and completes each
+collapsed request as SKIPPED (`BuildRequestCollapser.collapse`,
+`buildbot/process/buildrequest.py:81-117`). Its default rule,
+`BuildRequest.canBeCollapsed` (`:351-447`), compares only the buildset
+properties whose source is `Scheduler` (`:342-347`). It does not see
+`master_hold`, which a step sets. `builders.hold.collapse_requests` is
+the `collapseRequests` of the evaluation builder. It reads the hold
+state of the two requests, and returns false when one of the two is held
+and the other is not. When the two are held, or neither is, it gives the
+answer of the default rule. A held request thus does not swallow a push
+that is pending, and a push does not swallow a held request. Two held
+requests can collapse into one.
+
+buildbot decides a collapse only when it adds a request. After a drain,
+the held evaluation and an evaluation that a push added during the drain
+are both pending, and both run (§16.37).

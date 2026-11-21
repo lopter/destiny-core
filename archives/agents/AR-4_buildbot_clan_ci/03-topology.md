@@ -96,6 +96,10 @@ system, and which component does each step.
    present and current (§11), the deploy agent on the target realises
    the closure from the cache of its zone, proves where it came from,
    and activates it. One deployment of a machine runs at a time (§12).
+10. When the deployment of the master host activates a new settings file
+    for the master, the master completes its running builds, starts
+    again on the new settings and tables, and evaluates the reference of
+    the run again (§4.1.1, §9.6).
 
 Cache status decides no step: the build of step 4 runs in each case,
 because its out-link roots the closure on the build host until the copy

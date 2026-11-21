@@ -313,11 +313,11 @@ modules or chains their results with `itertools.chain`.
     master/
       __init__.py  config.py  settings.py
       auth.py  authz.py  www.py  db.py  workers.py
-      builders/dummy.py
+      builders/{dummy,hold}.py
       changes/{filters,source}.py
       schedulers/force.py
-      steps/utils.py  steps/nix/{build,eval}.py
-      constants/{changes,clan,globals,nix,ssh,workers}.py
+      steps/utils.py  steps/generation.py  steps/nix/{build,eval}.py
+      constants/{changes,clan,globals,master,nix,ssh,workers}.py
       commands/{check_agents,validate_config}.py
       codebases/__init__.py
       codebases/clan_destiny/
@@ -338,6 +338,8 @@ repository, the paths of the two tables, the socket and the deadlines of
 the evaluator, the ssh identity for the signer, the two ssh identities of
 a deployment, and the deadlines of the deployment steps. Thus a new
 codebase adds a file and does not change the schema of the master.
+`settings.running_generation()` and `settings.read_installed_generation()`
+give the running and the installed generation of the master (§9.6).
 
 `settings.install(settings, secret_reader)` installs the settings and
 the secret reader, and `read_secret` calls the installed reader.
@@ -476,6 +478,17 @@ condition.
 codebase gives it its name, `eval-failed`, its project, and the
 master-local worker, because the build host can be the component that
 failed.
+
+`master/steps/generation.py` has `Reevaluate` (§9.6, §12.12), a
+`BuildStep` that runs no command. `master/builders/hold.py` has
+`can_start_build` and `collapse_requests`, which the codebase gives to
+its evaluation builder (§9.6). Neither module names a codebase: the
+scheduler and the codebase of `Reevaluate` are arguments, and the
+codebase chooses the builders. `master/constants/master.py` has the two
+property names of §9.6, `PROPERTY_EVALUATING_GENERATION`
+(`master_evaluating_generation`) and `PROPERTY_HOLD` (`master_hold`),
+which a module imports as `PROPERTY_MASTER_EVALUATING_GENERATION` and
+`PROPERTY_MASTER_HOLD`.
 
 ## 13.4 The clan-destiny steps
 
@@ -829,6 +842,7 @@ The targets, by decreasing value:
 | 14 | the authorisation matrix of §4.5.1 | each cell, through `Authz.assertUserAllowed` on the configuration that `initialize()` returns |
 | 15 | `deploy_agent.signatures` | a signature whose key name is in the integrity set and that does not verify for the copy of this store; one with a name that is not in the set; the SRI to nix32 conversion, compared with a value that nix printed; an entry for a path that is not in the closure, which is refused; the entry of a content-addressed copy, or of a copy whose own signature verifies, which is not checked; a copy whose own signature has an integrity key name and does not verify, whose entry is checked; a copy with no entry, which is unsigned |
 | 16 | `deploy_agent.reconcile` | the entries for the closure of the build host: the integrity signatures only, an upstream path with `cache.nixos.org-1`, no entry for a path with no integrity signature, and none for a content-addressed path; the `unsigned` of the reply in the report; the refusal of the operation, which sets `repair`; the same text outside the error line of the agent, and another refusal, which do not; a request longer than 4 MiB, which is not sent |
+| 17 | `builders.hold`, `steps.generation` | a request held for the running generation, one held for another generation, and one with no hold; a collapse refused when one request is held and the other is not, and the default rule when the two are held or neither is; `Reevaluate` with equal generations, different generations, no evaluating generation, and an installed generation that cannot be read |
 
 ## 13.10 The `codebases/` boundary, and what a second codebase uses again
 

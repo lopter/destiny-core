@@ -115,20 +115,76 @@ environment refuses the conflict. The unit has `pkgs.openssh` in its
 path, because the deployment steps that run on the master host use `ssh`
 (§12).
 
-### 4.1.1 A deployment does not restart the master
+### 4.1.1 A change of the unit drains the master and starts it again
 
-The unit has `restartIfChanged = false`. A deployment of the master host
-installs the new package and the new settings file, and does not touch
-the running master. A restart fails every build in progress, and that
-includes the deployment that caused it when the master host is one of
-its targets.
+Invariants: L-14 (§18).
 
-The running master therefore keeps its code and its settings until it
-is restarted. A reconfiguration applies neither: the package is fixed in
-the `PYTHONPATH` that the process started with, and the settings file is
-named by an environment variable of that process. A change to the master
-takes effect when an administrator restarts the unit while no build
-runs. The runbook has a step for it (§20).
+The unit has `reloadIfChanged = true`. A deployment of the master host
+that changes `buildbot-master.service` reloads the unit and does not
+restart it. A restart ends every build in progress in RETRY, and that
+includes the deployment that changed the unit when the master host is
+one of its targets.
+
+`reloadIfChanged` writes `X-ReloadIfChanged=true` into the unit, and
+then does not write `X-RestartIfChanged=false` (nixpkgs,
+`nixos/lib/systemd-lib.nix:796-803`). `handle_modified_unit` of
+`switch-to-configuration` tests `X-ReloadIfChanged` first, and puts the
+unit in the reload list
+(`pkgs/by-name/sw/switch-to-configuration-ng/src/main.rs:728-742`). The
+switch reloads the manager (`:2360`) before it reloads the units
+(`:2504`), so the reload runs the `ExecReload` of the new unit. The
+switch waits for the reload job (`:2517`). A unit of the reload list that
+is not active is started, and not reloaded (`:2467-2491`).
+
+`ExecReload` sends `SIGUSR1` to the main process and returns, so the
+reload job ends at once. `SIGUSR1` starts `BotMaster.cleanShutdown`
+(buildbot, `buildbot/master.py:312-318`). This is the drain:
+
+- the distributor starts only a request whose buildset has a parent
+  build that waits for it (`buildbot/process/botmaster.py:151-154`,
+  `buildbot/process/buildrequestdistributor.py:526-540`). No build of
+  this design waits for its children (§9.4), so the drain starts no
+  build;
+- the drain waits for every running build (`botmaster.py:199-226`), and
+  then stops the reactor (`:238-240`). The process exits with status 0;
+- a second `SIGUSR1` does nothing: `cleanShutdown` returns at once when a
+  drain runs (`botmaster.py:142-143`);
+- nothing else reads the state of the drain. The change source records
+  each push, and a scheduler or a step that triggers during the drain
+  adds its buildset. Each new request stays pending;
+- no interface of this master cancels a drain. buildbot cancels it only
+  from the chat reporters (`buildbot/reporters/words.py:1091-1096`), and
+  `initialize()` configures no reporter.
+
+The unit has `Restart=always` and `RestartSec=5s`, so systemd starts the
+unit again 5 seconds after the exit, with its new definition: the new
+package, the new settings file and the new tables. At start, the master
+examines each builder (`botmaster.py:359`), so the pending requests
+start. After 5 starts in 300 seconds (`startLimitBurst`,
+`startLimitIntervalSec`), systemd does not start the unit again (§20.4).
+
+A change of the package alone drains and restarts the master in the same
+way. A reconfiguration (`SIGHUP`) applies neither a package nor a
+settings file: the package is fixed in the `PYTHONPATH` of the process,
+and the environment variable that names the settings file does not
+change for the process (§9.3).
+
+The module writes `/etc/clan-destiny/buildbot-master/installed-generation`
+(`installedGenerationFile`). The file contains the path of the settings
+file of the installed unit, from the same `settingsFile` as the
+`Environment=` line of the unit, so it changes at activation. The master
+compares it with the generation that evaluated a run, and evaluates
+again a run that changed the master (§9.6).
+
+**A switch that restarts PostgreSQL stops the master.** The unit has
+`requires` and `after` `postgresql.target`. When the switch restarts
+PostgreSQL, systemd stops the master with it (`Requires=`,
+systemd.unit(5)). The stop is a quick shutdown, which ends each running
+build in RETRY (`buildbot/master.py:386-387`, `botmaster.py:159-169`).
+The switch then starts the master with the new unit: a unit of its
+reload list that is not active is started (`main.rs:2467-2491`), and
+each active target is started again (`:1247-1268`). §16.38 accepts this
+stop, and §9.6 gives what the deployment that runs again does.
 
 ## 4.2 Database
 
@@ -177,7 +233,8 @@ is not ordered after `postgresql.service`: on a first boot, the master
 would then log in before its role exists.
 
 A reconfiguration cannot change `c['db']` (buildbot,
-`buildbot/db/connector.py:125`). A change needs a restart.
+`buildbot/db/connector.py:125`). A change needs a restart, which a
+deployment of the master host gives after a drain (§4.1.1).
 
 Alembic migrations ship with buildbot. The `preStart` of the NixOS
 module runs `buildbot create-master --db <url>` before every start, and
@@ -1109,7 +1166,7 @@ and `"builderid"` are rejected as parameter names
 
 ## 4.6 Configuration transport
 
-Invariants: K-1 (§18).
+Invariants: K-1, K-8 (§18).
 
 Nix generates `master.cfg`, which contains two statements:
 
@@ -1132,8 +1189,9 @@ safe. The signer and the evaluator are configured in the same way (§7.3,
 
 The groups are the purpose. The values divide into a web interface
 (`web`), a database (`database`), two workers and their listener
-(`workers`), a change source (`changeSource`) and the codebases
-(`codebases`), and a model says which group a new value belongs to. A
+(`workers`), a change source (`changeSource`), the machine of the master
+(`host`) and the codebases (`codebases`), and a model says which group a
+new value belongs to. A
 flat namespace cannot say that. The types come with the model: a `null`
 is a validation error that names its field and not the empty string, a
 boolean is a boolean and not `lib.boolToString`, a port is checked to be
@@ -1224,6 +1282,15 @@ asserts that each machine and each receiver has an `endPoint`, and that
 the `endPoint` is one of the `hostNames` of that host. It also asserts
 that the master host has a nix-grpc-store generator, which gives the
 path of the certificate authority.
+
+`host` has two fields. `machine` is the name of the master host in the
+clan (`config.clan.core.settings.machine.name`). `installedGenerationPath`
+is the path of the file of §4.1.1. The deployment builder of `machine` is
+the only one that gets the step that evaluates a run again (§12.12). The
+module asserts that `machine` has a row in the ownership table, built or
+not. A name with no row would give no deployment builder the step, and
+nothing would report it. A machine that the clan does not build has no
+deployment builder, so it has no such step either.
 
 The settings divide in two, and §13.10 specifies the split.
 `master/settings.py` holds what this master needs whatever it builds.

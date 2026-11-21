@@ -60,7 +60,11 @@ refused, or the master does not start.
        clan machines update <master host>
        clan machines update <receiver>...
 
-3. Restart the master (§20.4).
+3. Wait until the master runs the new unit (§20.4, "Is a restart
+   pending?"). The switch of the master's host reloads the master, and
+   the drain is short because step 1 cancelled the builds. A master that
+   was not running is started by the switch. A deployment by hand starts
+   no `deploy-*` build, so the master evaluates nothing again (§9.6).
 4. Push the commit that was deployed by hand to `wip`, then enable the
    schedulers again. Until `wip` names the fixing commit, a retried or
    forced run of the broken one can sign it, now that the signer works
@@ -79,7 +83,7 @@ nothing.
 | the signer's host | `sudo -u clan-signer clan-destiny-signer check` prints `policy <name>: usable` for every policy and exits 0; the command on that host's PATH pins the rendered table (§15.10) |
 | the build host | `systemctl is-active buildbot-worker.service clan-evaluator.socket`, and a forced evaluation attaches the worker |
 | a receiver | `systemctl is-active nix-grpc-daemon.socket harmonia-dev.socket`; both services are socket-activated (§6.3, §10.4) |
-| the master's host | the web interface answers, and §20.4's two settings paths are equal |
+| the master's host | the web interface answers, and the three paths of §20.4 are equal |
 
 ## 20.2 Deliver a commit that changes a protocol
 
@@ -104,8 +108,10 @@ to a reply needs none of this.
 
        clan machines update <build host> <signer host> <master host>
 
-4. Restart the master (§20.4), so that it runs the same version as its
-   peers.
+4. Wait until the master runs the new unit (§20.4, "Is a restart
+   pending?"), so that it runs the same version as its peers. The switch
+   of the master's host reloads the master, and the drain is short
+   because step 1 paused the schedulers.
 5. Push, then enable the schedulers. The pipeline builds closures those
    hosts already run.
 
@@ -143,9 +149,11 @@ signs them, and a forced deployment of one machine reaches its agent.
    the private half goes to the signer's host, so
    `clan machines update` every deployable machine, the signer's host
    included, then push (§1).
-5. Restart the master (§20.4). Its tables give the owner the force
-   schedulers of their machine and the signing policy of their branch
-   only after the restart.
+5. Wait until the master runs the new unit (§20.4, "Is a restart
+   pending?"). The switch of the master's host in step 4 reloads the
+   master, which drains and starts again. Its tables give the owner the
+   force schedulers of their machine and the signing policy of their
+   branch only after that start.
 6. Add the owner's stanza to `gitolite-admin` (§14.2) and push it.
 7. Run check 64 of §17 as the owner, and `check-agents` (§20.7, step 4)
    for the owner's machine.
@@ -153,61 +161,112 @@ signs them, and a forced deployment of one machine reaches its agent.
 **Worked when** check 64 passes, and a push to `refs/heads/<owner>/x`
 signs the owner's machine and no other.
 
-## 20.4 Restart the master when it is idle
+## 20.4 Follow a restart of the master, and restart it by hand
 
-**When.** After a deployment of the master's host that changed
-`buildbot-master.service`. The unit has `restartIfChanged = false`
-(§4.1.1), so the running master keeps its old package, settings and
-tables, and a reconfiguration (`SIGHUP`) re-reads only the configuration
-file the process started with. The switch's output names the unit under
-"NOT restarting the following changed units".
+**When.** A deployment of the master's host changed
+`buildbot-master.service`, and the master is to be followed through its
+drain and its start (§4.1.1, §9.6). Or a change that the unit does not
+see needs a restart by hand: the rotation of a credential that the
+master reads at its start (§19, §20.6, §20.13). Or the master did not
+start again.
 
-The evaluation step also says when a restart is pending for the machine
-list: it gives WARNINGS with an `absent` log for a machine that the
-commit removed, and with an `unknown` log for a machine that the commit
-added (§9.4). Both logs end with "The machine list of this master is
-older than the commit". Both stop with the restart, once the master's
-host runs that commit or a newer one. The `unknown` log does not name
-the installer images `nixos-installer-<variant>`, because the pattern
-of the evaluator excludes them (§8.7). A configuration of the flake
-that is in no ownership table and that the pattern does not match is
-named on every push: that name is not a sign of a pending restart.
+A deployment that changes the unit reloads it, and the master drains
+and starts again by itself (§4.1.1). The output of the switch names the
+unit under "reloading the following units". A reconfiguration
+(`SIGHUP`) re-reads only the configuration file that the process
+started with, and applies no new package or settings file.
+
+The evaluation step says when the master runs an older machine list
+than a commit: it gives WARNINGS with an `absent` log for a machine that
+the commit removed, and with an `unknown` log for a machine that the
+commit added (§9.4). Both logs end with the text of §9.4, which starts
+with "The machine list of this master is older than the commit". When
+the run deploys the master's host, the evaluation that the master runs
+again after its start gives neither (§9.6). When no run deploys that
+host, deploy it from the commit or a newer one, as the text says. The `unknown` log does not name the installer images
+`nixos-installer-<variant>`, because the pattern of the evaluator
+excludes them (§8.7). A configuration of the flake that is in no
+ownership table and that the pattern does not match is named on every
+push: that name is not a sign of an older machine list.
+
+**Is a drain in progress?** On the master's host:
+
+    journalctl -u buildbot-master -g 'Initiating clean shutdown|Waiting for|BuildMaster is running'
+
+A drain is in progress when "Initiating clean shutdown" has no
+"BuildMaster is running" after it. "Waiting for <n> build(s) to finish"
+gives the number of builds that the drain waits for. The web interface
+shows them, and the requests that do not start until the master runs
+again.
+
+**Is an evaluation held?** The deployment of the machine of the master
+has a `master-reevaluate` step with "evaluation of <reference>
+requested", and a `generation` log that names the evaluating generation
+and the installed generation. The `eval` builder then has a pending
+request that does not start while the master runs the evaluating
+generation. A held request on a master that is not draining waits until
+the next start of the master; a restart by hand, below, starts it.
 
 **Is a restart pending?** On the master's host, compare the settings
-path the running process holds with the one the unit names:
+path that the running process holds with the one that the unit names,
+and with the installed generation:
 
     tr '\0' '\n' </proc/$(systemctl show -p MainPID --value buildbot-master)/environ \
       | grep CLAN_DESTINY_BUILDBOT_MASTER_SETTINGS
     systemctl show -p Environment --value buildbot-master \
       | tr ' ' '\n' | grep CLAN_DESTINY_BUILDBOT_MASTER_SETTINGS
+    cat /etc/clan-destiny/buildbot-master/installed-generation
 
-Different paths mean a restart is pending. A changed package with equal
-paths means the same; `systemctl status buildbot-master` shows both the
-unit's command line and the process's.
+Different paths mean that the master runs an older generation: a drain
+is in progress, or the master did not start again. A changed package
+with equal paths means the same; `systemctl status buildbot-master`
+shows both the unit's command line and the process's.
 
-**Restart.** Check that the web interface shows no build in progress and
-no pending request; disabling the schedulers keeps it that way. Then ask
-for a clean shutdown, which stops starting builds and waits for the
-running ones, and start the unit again:
+**Restart by hand.** Ask for the same drain as a deployment does:
 
-    systemctl kill --signal=SIGUSR1 buildbot-master
-    systemctl is-active buildbot-master   # repeat until "inactive"
+    systemctl reload buildbot-master
+
+The running builds complete, the master exits, and systemd starts it
+again 5 seconds later (§4.1.1). A plain `systemctl restart` does not
+wait: it ends every running build in RETRY, and buildbot runs each again
+after the start, so duplicated pipelines and a refused concurrent
+deployment are the cost, not a wrong result. The unit's `preStart`
+applies any database migration.
+
+**Keep the master down.** `systemctl stop buildbot-master`. systemd does
+not start again a unit that a stop job stopped. A stop during a drain
+ends the running builds in RETRY: the quick shutdown of the stop returns
+at once, because a drain runs (`buildbot/master.py:386-387`,
+`buildbot/process/botmaster.py:142-143`), and the master marks each
+build that is not complete as RETRY when it stops
+(`buildbot/data/masters.py:149-175`). `systemctl start buildbot-master`
+starts it again.
+
+**The master did not start again.** The web interface does not answer,
+and nothing else reports it (§16.27). systemd stops after 5 starts in
+300 seconds, and the unit stays failed. Read the cause in
+`journalctl -u buildbot-master`. When the cause is in the configuration,
+deploy a correction of the master's host by hand (§20.1): the switch
+resets the failed units (nixpkgs,
+`pkgs/by-name/sw/switch-to-configuration-ng/src/main.rs:2353-2356`) and
+starts each active target again (`:1247-1268`), which starts the master
+(§4.1.1). Otherwise, correct the cause on the host, then:
+
+    systemctl reset-failed buildbot-master
     systemctl start buildbot-master
-
-A plain `systemctl restart` also works. It ends every running build in
-RETRY and buildbot runs each again after the restart, so duplicated
-pipelines and a refused concurrent deployment are the cost, not a wrong
-result. The unit's `preStart` applies any database migration.
 
 A push made while the master is down reaches it if the master is back
 before the git hook's retries are spent, 45 seconds or less with the
-defaults of `library/nix/nixosModules/ci/gitolite-hook.nix` (§14.1). A
-clean shutdown waits for running builds and can take longer; a push lost
-then is recovered with §20.9.
+defaults of `library/nix/nixosModules/ci/gitolite-hook.nix` (§14.1). The
+master records the pushes during a drain, and is down between its exit
+and its next start. A push lost while it is down is recovered with
+§20.9.
 
-**Worked when** `journalctl -u buildbot-master` shows the configuration
-loaded, the web interface answers, both workers are listed (the latent
-one attached once a build wakes it), and the two paths above are equal.
+**Worked when** `journalctl -u buildbot-master` shows "BuildMaster is
+running" after the last "Initiating clean shutdown", the web interface
+answers, both workers are listed (the latent one attached once a build
+wakes it), the three paths above are equal, and the `eval` builder has
+no pending request that does not start.
 
 ## 20.5 Recover a switch that did not finish
 
@@ -273,7 +332,9 @@ the change-source password (`clan-destiny-buildbot-change-source`)
 follow the same order: regenerate, `clan machines update` their holders
 (the master's host and the build host for the first, the master's host
 for the second, which runs both the master and the git hook), then push,
-then restart the master (§20.4), which reads both when it starts.
+then restart the master by hand (§20.4), which reads both when it
+starts. The path of each password stays the same, so the switch does not
+reload the master (§19).
 
 **Worked when** the next push signs, copies, pins and deploys every
 reachable machine, and `clan-destiny-signer check` on the signer's host
@@ -302,9 +363,9 @@ and nothing was signed with it; otherwise revoke it (§20.8).
        sudo -u buildbot-master clan-destiny-buildbot-master check-agents
 
    The command on that host's PATH reads the settings file of the
-   master's unit as deployed, which after a deployment without a restart
-   is newer than the one the running master holds (§20.4); that is the
-   table this check should read. `--settings <file>` overrides it. It
+   master's unit as deployed, which during a drain is newer than the one
+   the running master holds (§20.4); that is the table this check should
+   read. `--settings <file>` overrides it. It
    prints `<machine>: ok` or `<machine>: <problem>` for each built
    machine. It exits 1 and names each target that did not answer or
    does not accept a live key, each receiver whose zone table lacks one,
@@ -462,7 +523,7 @@ cookie. On the master's host:
        sudo -u buildbot-master psql buildbot-master \
          -c "DELETE FROM object_state WHERE name = 'session_secret';"
 
-2. Restart the master (§20.4). On start it creates a new secret.
+2. Restart the master by hand (§20.4). On start it creates a new secret.
 
 Users reload and sign in again through PAM.
 
@@ -502,7 +563,9 @@ not run the upstream test suite.
    host, whose rendered settings run `validate-config` (§4.6).
 5. The overlay also builds `buildbot-worker`, so the master's host and
    the build host change together. Pause the schedulers (§20.1, step 1),
-   deliver both in one command, and restart the master at once (§20.4):
+   and deliver both in one command. The switch of the master's host
+   reloads the master, which drains and starts again on the new version
+   (§20.4):
 
        clan machines update <master host> <build host>
 
@@ -514,11 +577,13 @@ revert the overlay change:
 
     nix-env -p /nix/var/nix/profiles/system --rollback
     /nix/var/nix/profiles/system/bin/switch-to-configuration switch
-    systemctl restart buildbot-master
 
-`buildbot-master` does not restart on a switch (§4.1.1), which is why the
-restart is explicit. Roll the build host back the same way if its
-worker does not attach.
+The switch resets the failed units (`main.rs:2353-2356`), and starts
+each active target again (`:1247-1268`), which starts the master unit of
+the previous generation (§4.1.1). When the master was still running, the
+switch reloads it, and it drains and starts again on the previous
+version. Roll the build host
+back the same way if its worker does not attach.
 
 **Worked when** the master starts on the new version, both workers are
 listed, and one forced evaluation runs to its deployments.

@@ -76,7 +76,9 @@ and each holds against everyone else.
 | L-11 | A refusal is never read as success. A sign step trusts `sign-done` only under exit 0, and an agent reply is the last sentinel line | `codebase.steps.nix.sign.Sign`; `deploy_agent.protocol.find_result` | §9.4, §12.3 | 50, 82 |
 | L-12 | Each moved reference produces exactly one change, and a hook that cannot reach the master never fails the push | `buildbot.changesource.git.Update.to_changes`, `deliver`; `nixosModules/ci/gitolite-hook.nix` | §14.1 | 80 |
 | L-13 | A receiver's copy that carries no signature does not stop the pipeline when the build host's copy has the same bytes: the pipeline adds the build host's signatures before the root, and names the repair command when it cannot | `codebase.steps.nix.distribute.AddSignatures`; `deploy_agent.reconcile.reconcile` (the `reconcile-signatures` command); `toolbelt.commands.buildbot.repair_signatures` | §12.11, §20.18 | 94, 97 |
-
+| L-14 | A change of the master unit reaches the master with no step by hand and no failed build. The switch reloads the unit, the master starts only the children that a running build waits for, exits when no build runs, and systemd starts the new unit | `nixosModules/ci/buildbot-master.nix` (`reloadIfChanged`, `ExecReload`, `Restart`, `RestartSec`, `startLimitBurst`, `startLimitIntervalSec`); `BotMaster.cleanShutdown` of buildbot | §4.1.1, §20.4 | 102, 104 |
+| L-15 | A run that changes the generation of the master and activates it on the machine of the master is evaluated again, one time, by a master that runs another generation than the one that evaluated it. A run that the installed generation evaluated triggers no evaluation | `buildbot.master.steps.nix.eval.EvalJobs` (`master_evaluating_generation`); `codebase.factories.machine.deploy_trigger`; `codebase.steps.clan.ResolveDeployInputs`; `buildbot.master.steps.generation.Reevaluate`; `codebase.factories.deploy.initialize` and `activated`; `buildbot.master.settings.running_generation` and `read_installed_generation`; `nixosModules/ci/buildbot-master.nix` (`installedGenerationFile`) | §9.6, §12.6, §12.12 | 99, 101, 102, 103, 104 |
+| L-16 | An evaluation held for a generation does not start on a master that runs that generation, and does not collapse with a request that is not held, in either direction | `buildbot.master.builders.hold.can_start_build` and `collapse_requests`, given to the `eval` builder by `codebase.builders.initialize` | §9.6 | 3, 102 |
 ## 18.3 Configuration
 
 | Id | Invariant | Enforced by | Specified in | Checks |
@@ -88,6 +90,7 @@ and each holds against everyone else.
 | K-5 | The deploy agent is enabled exactly on the deployable machines, and on every receiver | `nixosModules/ci/deploy-agent.nix` (`enable` default `isDeployable`, assertion `isReceiver -> cfg.enable`) | §15.2, §12 | 74 |
 | K-6 | Service-to-service responses tolerate unknown fields, and requests refuse them; a record without a verdict reads as a gate that did not run | `buildbot.common.wire.Request` (`forbid`) and `Response` (`ignore`); `deploy_agent.protocol._Request` and `_Result`; `buildbot.common.protocol.evaluator.JobRecord.vars`, whose default is `VARS_ABSENT` | §8.7, §12.3, §20.2, §7.5 | 91 |
 | K-7 | A missing public key fails the evaluation of every machine that reads it, and never degrades to an empty key list | `ci/ownership.nix` `publicKeyOf` (a `throw`) | §7.8, §16.23, §15.8 | 60, 61 |
+| K-8 | The machine of the master has a row in the ownership table, so that the deployment of that machine is found by its name | `nixosModules/ci/buildbot-master.nix` (the assertion on `machineName`) | §4.6 | 105 |
 
 ## 18.4 Accepted exposures against invariants
 
@@ -115,14 +118,16 @@ concedes one.
 | 16.23 missing key var | K-7 | the whole fleet's evaluation, loudly |
 | 16.24 the signer's host | I-6 | the roster, to that host's root |
 | 16.25 signer unreachable | L-11 | every signature while it lasts |
-| 16.27 CI deploys its own hosts | L-6, L-7 | recovery by hand (§20.1) |
+| 16.27 CI deploys its own hosts | L-6, L-7, L-14 | recovery by hand (§20.1) |
 | 16.29 stack overflow | L-9 | the whole run, for one machine's overflow |
 | 16.31 a leaked key vouches fleet-wide | I-7 (it binds no policy outside its own) | I-9 for dependency paths |
-| 16.32 version skew | K-6 | a breaking protocol change, until delivered by hand (§20.2) |
+| 16.32 version skew | K-6, L-14, L-15 | a breaking protocol change, until delivered by hand (§20.2); older code on the master while it drains |
 | 16.33 a held scheduler queue | I-13 | a receiver daemon's memory and idle exit |
 | 16.34 owner priority | I-16 | the order of the queue |
 | 16.35 zone cache unreachable | L-11 | every deployment to its zone while it lasts |
 | 16.36 a copy that differs | I-9, L-11 | the closures that contain the path, until the copy is replaced |
+| 16.37 a drain holds back new builds | L-14, L-16 | every new build, until the longest running build ends |
+| 16.38 PostgreSQL stops the master | L-7, L-15 | the running builds, which end in RETRY and run again |
 
 ## 18.5 Checks that test no invariant
 
