@@ -7,3 +7,5 @@
 /*.o
 /security-context-v1-client-protocol.h
 /security-context-v1-protocol.c
+/compile_commands.json
+/.cache/

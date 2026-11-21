@@ -61,6 +61,8 @@
 
         ./library/bash/flake-module.nix
 
+        ./library/c/wl-sandbox-proxy/flake-module.nix
+
         ./library/nix/flake-module.nix
 
         ./library/python/acl_watcher/flake-module.nix

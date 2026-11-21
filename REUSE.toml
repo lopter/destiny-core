@@ -20,6 +20,7 @@ path = [
   "archives/agents/AR-3_fsflip/skeleton/go.mod",
   "archives/agents/AR-3_fsflip/skeleton/go.sum",
   "flake.lock",
+  "library/c/wl-sandbox-proxy/.envrc",
   "library/go/fsflip/.envrc",
   "library/go/fsflip/go.mod",
   "library/go/fsflip/go.sum",
