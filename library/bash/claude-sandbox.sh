@@ -22,6 +22,11 @@ if [ -z "${_CLAUDE_SANDBOX_UID:-}" ]; then
         printf >&2 "%s: no nameserver in /etc/resolv.conf, the sandbox needs one to resolve names\n" "$(basename "$0")"
         exit 1
     }
+    # bwrap cannot create the mount point of ~/projs/agents in the read-only
+    # ~/projs.
+    if [ -d "$HOME/projs" ]; then
+        mkdir -p "$HOME/projs/agents"
+    fi
 
     _CLAUDE_SANDBOX_UID="$(id -u)"
     _CLAUDE_SANDBOX_GID="$(id -g)"
@@ -101,7 +106,8 @@ exec bwrap \
     --bind "$HOME/../syncthing/archives/snippets" "$HOME/archives/snippets" \
     --bind "$HOME/.cache" "$HOME/.cache" \
     --bind-try "$HOME/src" "$HOME/src" \
-    --bind-try "$HOME/projs" "$HOME/projs" \
+    --ro-bind-try "$HOME/projs" "$HOME/projs" \
+    --bind-try "$HOME/projs/agents" "$HOME/projs/agents" \
     --bind-try "$HOME/.claude" "$HOME/.claude" \
     --bind-try "$HOME/.claude.json" "$HOME/.claude.json" \
     --bind-try "$HOME/.codex" "$HOME/.codex" \
