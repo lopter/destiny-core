@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -97,6 +98,7 @@ struct options {
     size_t allowed_interfaces_count;
     unsigned long max_clients;
     bool fork;
+    bool die_with_parent;
     bool verbose;
 };
 
@@ -181,12 +183,14 @@ static bool parse_options(int argc, char **argv, struct options *options);
 static bool parse_max_clients(const char *text, unsigned long *value);
 static void usage(FILE *stream);
 static bool make_private_dir(char *path, size_t path_size);
+static int open_parent_fd(void);
 static bool create_security_context(const struct options *options, const char *context_socket_path, int *close_fd_out);
 static int connect_to_compositor(void);
 static void registry_handle_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);
 static void registry_handle_global_remove(void *data, struct wl_registry *registry, uint32_t name);
 static int listen_on_path(const char *path);
-static int accept_loop(const struct options *options, int listen_fd, int close_fd, const char *context_socket_path);
+static int accept_loop(const struct options *options, int listen_fd, int close_fd, int parent_fd,
+                       const char *context_socket_path);
 static unsigned long reap_clients(void);
 static void wait_before_next_accept(int signal_fd);
 static int serve_client(const struct options *options, int client_fd, const char *context_socket_path);
@@ -244,12 +248,20 @@ int main(int argc, char **argv)
     int status = EXIT_FAILURE;
     int close_fd = -1;
     int listen_fd = -1;
+    int parent_fd = -1;
 
     char context_socket_path[PATH_MAX];
     int written = snprintf(context_socket_path, sizeof(context_socket_path), "%s/compositor", private_dir);
     if (written < 0 || (size_t)written >= sizeof(context_socket_path)) {
         report("the path of the compositor socket in %s is too long", private_dir);
         goto out;
+    }
+
+    // With --fork, the process that forks exits: watch its parent.
+    if (options.die_with_parent) {
+        parent_fd = open_parent_fd();
+        if (parent_fd < 0)
+            goto out;
     }
 
     if (!create_security_context(&options, context_socket_path, &close_fd))
@@ -270,7 +282,7 @@ int main(int argc, char **argv)
             _exit(EXIT_SUCCESS);
     }
 
-    status = accept_loop(&options, listen_fd, close_fd, context_socket_path);
+    status = accept_loop(&options, listen_fd, close_fd, parent_fd, context_socket_path);
 
 out:
     if (listen_fd >= 0) {
@@ -279,6 +291,8 @@ out:
     }
     if (close_fd >= 0)
         close(close_fd);
+    if (parent_fd >= 0)
+        close(parent_fd);
     unlink(context_socket_path);
     rmdir(private_dir);
     free(options.allowed_interfaces);
@@ -295,6 +309,7 @@ static bool parse_options(int argc, char **argv, struct options *options)
         OPTION_ALLOW,
         OPTION_MAX_CLIENTS,
         OPTION_FORK,
+        OPTION_DIE_WITH_PARENT,
         OPTION_VERBOSE,
         OPTION_HELP,
     };
@@ -306,6 +321,7 @@ static bool parse_options(int argc, char **argv, struct options *options)
         {"allow", required_argument, NULL, OPTION_ALLOW},
         {"max-clients", required_argument, NULL, OPTION_MAX_CLIENTS},
         {"fork", no_argument, NULL, OPTION_FORK},
+        {"die-with-parent", no_argument, NULL, OPTION_DIE_WITH_PARENT},
         {"verbose", no_argument, NULL, OPTION_VERBOSE},
         {"help", no_argument, NULL, OPTION_HELP},
         {NULL, 0, NULL, 0},
@@ -347,6 +363,9 @@ static bool parse_options(int argc, char **argv, struct options *options)
             break;
         case OPTION_FORK:
             options->fork = true;
+            break;
+        case OPTION_DIE_WITH_PARENT:
+            options->die_with_parent = true;
             break;
         case OPTION_VERBOSE:
             options->verbose = true;
@@ -416,6 +435,7 @@ static void usage(FILE *stream)
             "  --allow INTERFACE        show the globals of INTERFACE, can be repeated\n"
             "  --max-clients COUNT      refuse clients beyond COUNT connections (default: %lu)\n"
             "  --fork                   go to the background once PATH accepts clients\n"
+            "  --die-with-parent        stop when the process that started the proxy exits\n"
             "  --verbose                report the hidden globals\n"
             "  --help                   show this help\n"
             "\n"
@@ -445,6 +465,31 @@ static bool make_private_dir(char *path, size_t path_size)
         return false;
     }
     return true;
+}
+
+// Returns a pidfd for the parent process, or -1 when it is gone or when the
+// pidfd cannot be opened. The pidfd has the close-on-exec flag.
+static int open_parent_fd(void)
+{
+    const unsigned int no_flags = 0;
+    pid_t parent = getppid();
+
+    int fd = pidfd_open(parent, no_flags);
+    if (fd < 0) {
+        report("cannot watch the process %ld that started the proxy (--die-with-parent): %s", (long)parent,
+               strerror(errno));
+        return -1;
+    }
+    // When the parent exits, the proxy gets a new parent and the pid can be
+    // used again. If the parent is the same after pidfd_open, the pidfd is
+    // for the parent.
+    if (getppid() != parent) {
+        report("the process %ld that started the proxy exited before the proxy could watch it (--die-with-parent)",
+               (long)parent);
+        close(fd);
+        return -1;
+    }
+    return fd;
 }
 
 static bool create_security_context(const struct options *options, const char *context_socket_path, int *close_fd_out)
@@ -594,7 +639,8 @@ static int listen_on_path(const char *path)
     return fd;
 }
 
-static int accept_loop(const struct options *options, int listen_fd, int close_fd, const char *context_socket_path)
+static int accept_loop(const struct options *options, int listen_fd, int close_fd, int parent_fd,
+                       const char *context_socket_path)
 {
     sigset_t handled_signals;
     sigset_t previous_mask;
@@ -623,9 +669,11 @@ static int accept_loop(const struct options *options, int listen_fd, int close_f
     int status = EXIT_FAILURE;
 
     for (;;) {
+        // poll ignores parent_fd when it is -1.
         struct pollfd fds[] = {
             {.fd = listen_fd, .events = POLLIN},
             {.fd = signal_fd, .events = POLLIN},
+            {.fd = parent_fd, .events = POLLIN},
         };
         if (poll(fds, ARRAY_SIZE(fds), no_timeout) < 0) {
             if (errno == EINTR)
@@ -645,6 +693,15 @@ static int accept_loop(const struct options *options, int listen_fd, int close_f
             }
             if (options->verbose)
                 report("stopping on signal %u", info.ssi_signo);
+            status = EXIT_SUCCESS;
+            break;
+        }
+
+        // A pidfd is readable when the process exits, and hangs up when it is
+        // reaped.
+        if (fds[2].revents & (POLLIN | POLLHUP)) {
+            if (options->verbose)
+                report("stopping: the process that started the proxy exited (--die-with-parent)");
             status = EXIT_SUCCESS;
             break;
         }
@@ -684,6 +741,8 @@ static int accept_loop(const struct options *options, int listen_fd, int close_f
             close(listen_fd);
             close(signal_fd);
             close(close_fd);
+            if (parent_fd >= 0)
+                close(parent_fd);
             sigprocmask(SIG_SETMASK, &previous_mask, NULL);
             // Stop with the accept loop, and do not start if it is gone.
             prctl(PR_SET_PDEATHSIG, SIGTERM);

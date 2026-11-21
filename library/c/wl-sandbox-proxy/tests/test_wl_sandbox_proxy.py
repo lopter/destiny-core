@@ -6,6 +6,7 @@ import contextlib
 import os
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -37,6 +38,27 @@ CPU_MEASURE_TIME = 1.0
 MAX_CPU_SHARE = 0.1
 CLIENT_COUNT_TIMEOUT = 3.0
 COMMAND_TIMEOUT = 10.0
+PRIVATE_DIR_PATTERN = "wl-sandbox-proxy.*"
+STOP_REPORT = "the process that started the proxy exited"
+# Starts the command in its arguments, writes a line when the command started,
+# then exits when its stdin closes. With --fork, it waits for the command to
+# return, like a shell script.
+PARENT_SCRIPT = """
+import subprocess
+import sys
+
+command = sys.argv[1:]
+if "--fork" in command:
+    subprocess.run(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True
+    )
+else:
+    subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL
+    )
+print("started", flush=True)
+sys.stdin.read()
+"""
 
 
 def test_shows_only_allowed_globals(proxy: conftest.ProxyProcess) -> None:
@@ -293,6 +315,117 @@ def test_ignores_wayland_socket(start_proxy: conftest.StartProxy) -> None:
     proxy = start_proxy(environment={"WAYLAND_SOCKET": unused_fd})
     with wire.Client.connect(path=proxy.socket_path) as client:
         client.roundtrip()
+
+
+def test_keeps_serving_while_the_parent_runs(
+    start_proxy: conftest.StartProxy,
+) -> None:
+    proxy = start_proxy(extra_args=("--die-with-parent",))
+    for _ in range(2):
+        with wire.Client.connect(path=proxy.socket_path) as client:
+            client.roundtrip()
+    assert proxy.process.poll() is None
+
+
+_DIE_WITH_PARENT_ARGS: dict[str, tuple[str, ...]] = {
+    "fork": ("--fork", "--die-with-parent"),
+    "foreground": ("--die-with-parent",),
+}
+
+
+@pytest.mark.parametrize(
+    "args",
+    tuple(_DIE_WITH_PARENT_ARGS.values()),
+    ids=tuple(_DIE_WITH_PARENT_ARGS),
+)
+def test_stops_when_the_parent_exits(
+    proxy_binary: Path,
+    runtime_dir: Path,
+    compositor: fake_compositor.FakeCompositor,
+    args: tuple[str, ...],
+) -> None:
+    socket_path = runtime_dir / conftest.PROXY_SOCKET_NAME
+    stderr_path = runtime_dir / conftest.STDERR_NAME
+    proxy_command = (
+        str(proxy_binary),
+        "--listen",
+        str(socket_path),
+        "--app-id",
+        "test",
+        "--verbose",
+        *conftest.allow_args(fake_compositor.SHOWN_GLOBALS),
+        *args,
+    )
+    environment = conftest.proxy_environment(
+        runtime_dir=runtime_dir, extra=None
+    )
+    with (
+        stderr_path.open("wb") as stderr,
+        subprocess.Popen(
+            (sys.executable, "-I", "-c", PARENT_SCRIPT, *proxy_command),
+            env=environment,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+        ) as parent,
+    ):
+        assert parent.stdin is not None and parent.stdout is not None
+        # The stderr of the parent is the stderr of the proxy.
+        started = conftest.ProxyProcess(
+            process=parent, socket_path=socket_path, stderr_path=stderr_path
+        )
+        parent.stdout.readline()
+        started.wait_for_socket()
+        (pid,) = proxy_pids(binary=proxy_binary, socket_path=socket_path)
+        assert len(list(runtime_dir.glob(PRIVATE_DIR_PATTERN))) == 1
+        with wire.Client.connect(path=socket_path) as client:
+            client.roundtrip()
+        parent.stdin.close()
+        parent.wait(timeout=conftest.STOP_TIMEOUT)
+    wait_for_stop(pid=pid, socket_path=socket_path, runtime_dir=runtime_dir)
+    started.stop()
+    assert STOP_REPORT in started.stderr()
+
+
+def proxy_pids(*, binary: Path, socket_path: Path) -> list[int]:
+    """Return the running proxies that listen on socket_path."""
+    command_start = [os.fsencode(binary), b"--listen", os.fsencode(socket_path)]
+    pids = []
+    for each in Path("/proc").iterdir():
+        if not each.name.isdigit():
+            continue
+        try:
+            argv = (each / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if argv[: len(command_start)] == command_start:
+            pids.append(int(each.name))
+    return pids
+
+
+def wait_for_stop(*, pid: int, socket_path: Path, runtime_dir: Path) -> None:
+    deadline = time.monotonic() + conftest.STOP_TIMEOUT
+    while True:
+        private_dirs = list(runtime_dir.glob(PRIVATE_DIR_PATTERN))
+        if has_exited(pid) and not socket_path.exists() and not private_dirs:
+            return
+        if time.monotonic() > deadline:
+            pytest.fail(
+                f"the proxy {pid} did not stop and remove {socket_path} and "
+                f"{private_dirs} within {conftest.STOP_TIMEOUT} s"
+            )
+        time.sleep(conftest.POLL_INTERVAL)
+
+
+def has_exited(pid: int) -> bool:
+    """Return True when the process is gone or is a zombie."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    # The read gives ESRCH when the process is reaped after the open.
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    # The state is the first field after the command name.
+    return stat.rpartition(")")[2].split()[0] == "Z"
 
 
 def run_proxy(
