@@ -459,9 +459,12 @@ class EvalJobs(steps_utils.SleepLockedShellMixin, buildstep.BuildStep):
 
 #: The cause and the correction for an `absent` or an `unknown` report.
 _OLD_MACHINE_LIST = (
-    "The machine list of this master is older than the commit. Deploy the "
-    "host of the master from this commit or a newer one, then restart the "
-    "master."
+    "The machine list of this master is older than the commit. When a "
+    "pipeline deploys the host of the master from this commit or a newer "
+    "one, the master starts again by itself and evaluates this reference "
+    "again. If no pipeline deploys that host, for example because the "
+    "signing policy of this reference does not cover it or its pipeline "
+    "stopped, deploy the host of the master from this commit or a newer one."
 )
 
 

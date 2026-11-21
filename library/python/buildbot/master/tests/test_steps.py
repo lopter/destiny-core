@@ -75,6 +75,14 @@ TRIGGER_PREFIX = "trigger-build-"
 FAILED_SCHEDULER = "trigger-eval-failed"
 MAX_TIME = 8055
 CLIENT_TIMEOUT = 7995
+OLD_MACHINE_LIST = (
+    "The machine list of this master is older than the commit. When a "
+    "pipeline deploys the host of the master from this commit or a newer "
+    "one, the master starts again by itself and evaluates this reference "
+    "again. If no pipeline deploys that host, for example because the "
+    "signing policy of this reference does not cover it or its pipeline "
+    "stopped, deploy the host of the master from this commit or a newer one."
+)
 GENERATION = f"/nix/store/{'d' * 32}-clan-destiny-buildbot-master.json"
 
 
@@ -380,9 +388,7 @@ class TestEvalJobs(harness.StepTestCase):
             "absent",
             "The evaluated commit does not have these machines, which this "
             f"master asked for:\n{OWNED}\n"
-            "The machine list of this master is older than the commit. "
-            "Deploy the host of the master from this commit or a newer "
-            "one, then restart the master.",
+            f"{OLD_MACHINE_LIST}",
         )
         self.drain(self.run_step())
         assert not self.schedulers[FAILED_SCHEDULER].calls
@@ -416,9 +422,7 @@ class TestEvalJobs(harness.StepTestCase):
             "The evaluated commit has these machines, which this master "
             "does not know. They were not evaluated and have no build:\n"
             f"{ADDED}\n"
-            "The machine list of this master is older than the commit. "
-            "Deploy the host of the master from this commit or a newer "
-            "one, then restart the master.",
+            f"{OLD_MACHINE_LIST}",
         )
         self.drain(self.run_step())
         for machine in (MACHINE, OWNED):
