@@ -27,6 +27,7 @@ if [ -z "${_CLAUDE_SANDBOX_UID:-}" ]; then
     if [ -d "$HOME/projs" ]; then
         mkdir -p "$HOME/projs/agents"
     fi
+    mkdir -p "$HOME/.cache/claude-sandbox"
 
     _CLAUDE_SANDBOX_UID="$(id -u)"
     _CLAUDE_SANDBOX_GID="$(id -g)"
@@ -104,7 +105,7 @@ exec bwrap \
     --bind "$HOME/../syncthing/archives/claude" "$HOME/archives/claude" \
     --bind "$HOME/../syncthing/archives/projs" "$HOME/archives/projs" \
     --bind "$HOME/../syncthing/archives/snippets" "$HOME/archives/snippets" \
-    --bind "$HOME/.cache" "$HOME/.cache" \
+    --bind "$HOME/.cache/claude-sandbox" "$HOME/.cache" \
     --bind-try "$HOME/src" "$HOME/src" \
     --ro-bind-try "$HOME/projs" "$HOME/projs" \
     --bind-try "$HOME/projs/agents" "$HOME/projs/agents" \
