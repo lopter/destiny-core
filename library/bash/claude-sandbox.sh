@@ -79,6 +79,40 @@ if [ -n "${CLAUDE_SANDBOX_RUN_PATHS:-}" ]; then
     done
 fi
 
+# ssh refuses a file that Include loads if its owner is not root or the
+# user. Root is not mapped in the sandbox, thus give copies owned by the
+# user in place of these files.
+declare -A ssh_includes=()
+ssh_args=()
+ssh_bind_includes() {
+    local config="$1" pattern path fd
+    while read -r pattern; do
+        case "$pattern" in
+            /*) ;;
+            *) pattern="/etc/ssh/$pattern" ;;
+        esac
+        # The glob expansion is necessary. A pattern without a match stays as
+        # is, and the -f test skips it.
+        # shellcheck disable=SC2086
+        for path in $pattern; do
+            if [ ! -f "$path" ] || [ -n "${ssh_includes["$path"]:-}" ]; then
+                continue
+            fi
+            ssh_includes["$path"]=1
+            exec {fd}<"$path"
+            ssh_args+=(--ro-bind-data "$fd" "$path")
+            ssh_bind_includes "$path"
+        done
+    done < <(awk '
+        match(tolower($0), /^[ \t]*include([ \t]*=[ \t]*|[ \t]+)/) {
+            n = split(substr($0, RLENGTH + 1), patterns)
+            for (i = 1; i <= n; i++) print patterns[i]
+        }
+    ' "$config")
+}
+ssh_system_config=/etc/ssh/ssh_config
+ssh_bind_includes "$ssh_system_config"
+
 # "--symlink ../run /var/run": glibc finds the nscd socket through /var/run.
 exec bwrap \
     --unshare-user \
@@ -92,6 +126,7 @@ exec bwrap \
     --ro-bind /run/nscd /run/nscd \
     --symlink ../run /var/run \
     --ro-bind-data 3 "$resolv_conf_path" \
+    "${ssh_args[@]}" \
     "${run_args[@]}" \
     --ro-bind /bin /bin \
     --ro-bind /usr/bin /usr/bin \
@@ -112,8 +147,6 @@ exec bwrap \
     --bind-try "$HOME/.claude" "$HOME/.claude" \
     --bind-try "$HOME/.claude.json" "$HOME/.claude.json" \
     --bind-try "$HOME/.codex" "$HOME/.codex" \
-    --ro-bind "$HOME/.ssh/config" "$HOME/.ssh/config" \
-    --ro-bind-try "$HOME/.ssh/known_hosts" "$HOME/.ssh/known_hosts" \
     --ro-bind-try "$HOME/.config/apm" "$HOME/.config/apm" \
     --ro-bind-try "$HOME/.config/direnv" "$HOME/.config/direnv" \
     --ro-bind-try "$HOME/.config/git" "$HOME/.config/git" \
