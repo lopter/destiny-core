@@ -46,6 +46,7 @@ def main(ctx: click.Context, destiny_config_out: Path | None) -> None:
     ctx.obj["destiny_config_out"] = destiny_config_out
 
 
+main.add_command(commands.ai_agents)
 main.add_command(commands.backups)
 main.add_command(commands.buildbot)
 main.add_command(commands.blogon)

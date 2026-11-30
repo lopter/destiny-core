@@ -23,30 +23,6 @@ SIGNER_POLICY = "ssh-backups-signer"
 FORCED_COMMAND = "/run/current-system/sw/bin/clan-destiny-backups sshd-agent"
 
 
-def _user_runtime_dir() -> str:
-    """First existing + writable tmpfs runtime dir for ephemeral secrets.
-
-    init-ca is operator-run (non-root), so the CA private key cannot go in
-    /run (root-only-writable). XDG_RUNTIME_DIR (= /run/user/$uid) is a
-    user-owned mode-700 tmpfs and is the right home; /run itself only when
-    we are actually root. The key still never touches persistent storage.
-    """
-    candidates = [
-        os.environ.get("XDG_RUNTIME_DIR"),
-        f"/run/user/{os.getuid()}",
-    ]
-    if os.getuid() == 0:
-        candidates.append("/run")
-    for d in candidates:
-        if d and os.path.isdir(d) and os.access(d, os.W_OK):
-            return d
-    raise click.ClickException(
-        "No writable runtime tmpfs found for the CA private key. Run "
-        "init-ca inside a user login session so XDG_RUNTIME_DIR is set "
-        "(the key is generated on tmpfs, never on disk)."
-    )
-
-
 @click.group(help="clan-destiny backups operations")
 def backups() -> None:
     pass
@@ -134,8 +110,8 @@ def init_ca(
         sys.exit(1)
 
     # 1. Generate the CA keypair in a 0700 RAII temp dir on a user-writable
-    # runtime tmpfs (operator-run, so not /run — see _user_runtime_dir).
-    tmp_dir = tempfile.mkdtemp(dir=_user_runtime_dir())
+    # runtime tmpfs (operator-run, so not /run — see utils.runtime.user_dir).
+    tmp_dir = tempfile.mkdtemp(dir=utils.runtime.user_dir())
     os.chmod(tmp_dir, 0o700)
     try:
         key_path = Path(tmp_dir) / "ssh-backups-ca"

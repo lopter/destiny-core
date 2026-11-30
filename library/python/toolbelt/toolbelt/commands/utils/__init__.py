@@ -5,7 +5,9 @@
 from . import (
     cfssl,
     clan,
+    openbao,
     pass_store,
+    runtime,
     s3,
     tailscale,
     udm,

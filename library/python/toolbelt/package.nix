@@ -7,9 +7,11 @@
   boto3-stubs,
   buildPythonApplication,
   cfssl,
+  clan-destiny-openbao,
   click,
   dobles,
   git,
+  hvac,
   installShellFiles,
   openbao,
   openssh,
@@ -20,8 +22,10 @@
   pymupdf,
   pytestCheckHook,
   pyyaml,
+  requests,
   setuptools,
   types-pyyaml,
+  types-requests,
   weasyprint,
 }:
 buildPythonApplication {
@@ -38,12 +42,15 @@ buildPythonApplication {
 
   dependencies = [
     boto3
+    clan-destiny-openbao
     click
+    hvac
     ovh
     pexpect
     pillow
     pymupdf
     pyyaml
+    requests
     weasyprint
   ];
 
@@ -54,8 +61,11 @@ buildPythonApplication {
   nativeCheckInputs = [
     boto3-stubs
     dobles
+    openbao
+    openssh
     pytestCheckHook
     types-pyyaml
+    types-requests
   ];
 
   # We also need to have the `clan` cli on PATH as several subcommands

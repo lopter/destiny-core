@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 
+from .ai_agents import ai_agents
 from .backups import backups
 from .buildbot import buildbot
 from .blogon import blogon
@@ -14,6 +15,7 @@ from .pikvm import pikvm
 from .udm import udm
 
 __all__ = (
+    "ai_agents",
     "backups",
     "buildbot",
     "blogon",

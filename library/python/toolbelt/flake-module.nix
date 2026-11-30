@@ -4,12 +4,27 @@
 
 {
   perSystem =
-    { pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
-      toolbelt = pkgs.python3Packages.callPackage ./package.nix { };
+      toolbelt = pkgs.python3Packages.callPackage ./package.nix {
+        inherit (config.packages) clan-destiny-openbao;
+      };
     in
     {
       packages.toolbelt = toolbelt;
+      checks = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+        toolbelt-ai-agents-ssh-ca =
+          import ./nixos-test-ai-agents-ssh-ca.nix {
+            inherit pkgs toolbelt;
+            inherit (config.packages) claude-sandbox;
+          }
+          |> pkgs.testers.runNixOSTest;
+      };
       devShells.toolbelt = pkgs.mkShell {
         propagatedBuildInputs = [
           pkgs.python3Packages.ipython
