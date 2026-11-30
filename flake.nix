@@ -82,6 +82,8 @@
         ./library/rust/blogon/flake-module.nix
 
         ./library/go/fsflip/flake-module.nix
+
+        ./third_party/flake-module.nix
       ];
       flake.flakeModules = flakeModulesLib;
 
