@@ -10,7 +10,7 @@ in
   flake.lib.backups = { inherit mkSshTransportTest; };
 
   perSystem =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     let
       # callPackage wraps the function in makeOverridable, so
       # `backups.override { useZfs = …; }` works — that is the contract the
@@ -18,6 +18,7 @@ in
       # the bare aarch64-darwin package output evaluating (`zfs` is Linux-only);
       # the module refines `useZfs` per Linux host.
       backups = pkgs.callPackage ./package.nix {
+        inherit (config.packages) clan-destiny-openbao;
         useZfs = pkgs.stdenv.hostPlatform.isLinux;
       };
     in

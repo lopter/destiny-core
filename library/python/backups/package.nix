@@ -16,6 +16,7 @@
 {
   lib,
   python3Packages,
+  clan-destiny-openbao,
   makeWrapper,
   gzip,
   openssh,
@@ -46,12 +47,13 @@ python3Packages.buildPythonPackage {
 
   nativeBuildInputs = [ makeWrapper ];
 
-  dependencies = with python3Packages; [
+  dependencies = [
+    clan-destiny-openbao
+  ]
+  ++ (with python3Packages; [
     click
-    hvac
     pydantic
-    requests
-  ];
+  ]);
 
   nativeCheckInputs = runtimeTools ++ [
     openbao
@@ -59,7 +61,6 @@ python3Packages.buildPythonPackage {
     python3Packages.dobles
     python3Packages.pytest
     # python3Packages.types-hvac
-    python3Packages.types-requests
   ];
 
   makeWrapperArgs = [

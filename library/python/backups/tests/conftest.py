@@ -19,7 +19,6 @@ import os
 import pwd
 import pytest
 import random
-import re
 import shutil
 import smtplib
 import socket
@@ -27,25 +26,19 @@ import string
 import subprocess
 import sys
 import time
-import threading
 
-from collections.abc import Callable, Generator
-from concurrent.futures import Future
+from collections.abc import Generator
 from pathlib import Path
-from typing import Any, NamedTuple, Self
+from typing import NamedTuple, Self
 
 from clan_destiny.backups import config, ssh_ca
+from clan_destiny.openbao import testing
 
+pytest_plugins = ["clan_destiny.openbao.pytest_plugin"]
 
 TESTS_DIR = Path(__file__).parent
 ENGINE_PATH = "ssh-backups-ca"
 SIGNER_ROLE = "sshd-agent"  # CHANGED from baseline "backups-dump"
-
-
-_LISTENER_PATTERN = re.compile(
-    r"core\.cluster-listener\.tcp: starting listener: "
-    r"listener_address=([^:]+):(\d+)"
-)
 
 
 class SSHKeyPair(NamedTuple):
@@ -79,37 +72,6 @@ class SSHKeyPair(NamedTuple):
             priv=priv_path.read_text(),
             priv_path=priv_path,
         )
-
-
-def _bao_cmd(
-    *args: str,
-    addr: str,
-    token: str,
-    input: str | None = None,
-    json_output: bool = True,
-) -> dict[str, Any]:
-    env = os.environ | {
-        "BAO_ADDR": addr,
-        "BAO_TOKEN": token,
-        "BAO_FORMAT": "json",
-    }
-    result = subprocess.run(
-        ["bao", *args],
-        env=env,
-        input=input,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    if json_output and result.stdout.strip():
-        return json.loads(result.stdout)
-    return {}
-
-
-class BaoDev(NamedTuple):
-    addr: str
-    root_token: str
-    bao: Callable[..., dict[str, Any]]
 
 
 class _BlockedSMTP(smtplib.SMTP):
@@ -172,53 +134,8 @@ def test_username() -> str:
 
 
 @pytest.fixture
-def bao_dev() -> Generator[BaoDev, None, None]:
-    """Start `bao server -dev`, scrape its listener, yield a BaoDev, tear
-    down. (Baseline start/snoop/teardown, with provisioning moved out.)"""
-    root_token = "root-token"
-
-    def openbao_addr_snooper() -> None:
-        assert openbao.stderr is not None
-        for line in openbao.stderr:
-            _ = sys.stderr.write(line)
-            _ = sys.stderr.flush()
-            if addr_future.done():
-                continue
-            if (match := _LISTENER_PATTERN.search(line)) is not None:
-                host = match.group(1)
-                cluster_port = int(match.group(2))
-                api_port = cluster_port - 1
-                addr_future.set_result(f"http://{host}:{api_port}")
-
-    cmd = [
-        "bao",
-        "server",
-        "-dev",
-        f"-dev-root-token-id={root_token}",
-        "-dev-listen-address=127.0.0.1:0",
-    ]
-    openbao = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
-    addr_future: Future[str] = Future()
-    snooper_thread = threading.Thread(target=openbao_addr_snooper)
-    snooper_thread.start()
-
-    try:
-        addr = addr_future.result(timeout=10.0)
-        bao = functools.partial(_bao_cmd, addr=addr, token=root_token)
-        yield BaoDev(addr=addr, root_token=root_token, bao=bao)
-    finally:
-        openbao.terminate()
-        try:
-            _ = openbao.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            openbao.kill()
-            _ = openbao.wait()
-        snooper_thread.join()
-
-
-@pytest.fixture
 def openbao_ssh_ca(
-    bao_dev: BaoDev,
+    bao_dev: testing.BaoDev,
     ssh_ca_keys: SSHKeyPair,
     tmp_path: Path,
 ) -> config.OpenBao:
@@ -297,7 +214,7 @@ def signer_force_command(cli_path: Path) -> str:
 
 @pytest.fixture
 def signer_role(
-    bao_dev: BaoDev,
+    bao_dev: testing.BaoDev,
     openbao_ssh_ca: config.OpenBao,
     signer_force_command: str,
     test_username: str,

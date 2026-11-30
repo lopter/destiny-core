@@ -3,14 +3,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import contextlib
-import hvac  # type: ignore[import-untyped]
-import requests
 import tempfile
 
 from collections.abc import Generator, Iterable
 from pathlib import Path
-from typing import Any, override
+from typing import Any
 
+from clan_destiny import openbao
 from clan_destiny.backups import config, utils
 
 __all__ = (
@@ -19,25 +18,25 @@ __all__ = (
 )
 
 
+#: Bound every OpenBao request so a black-holed/unreachable server cannot
+#: hang the AppRole login (and thus the orchestrator) unbounded — the network
+#: analogue of the SSH ConnectTimeout (AR-2§1.4). A per-job wall-clock timeout
+#: (orchestrator AR-2§2.9) is the coarser backstop above this.
+REQUEST_TIMEOUT_S = 30.0
+
+
 class Client:
     def __init__(self, cfg: config.SSH):
-        session = requests.Session()
-
-        # Setup TLS with custom CA & SNI if configured:
-        if cfg.ca.tls_server_name or cfg.ca.tls_cacert:
-            adapter = TLSAdapter(cfg.ca.tls_server_name, cfg.ca.tls_cacert)
-            session.mount("https://", adapter)
-
-        # Bound every OpenBao request so a black-holed/unreachable server cannot
-        # hang the AppRole login (and thus the orchestrator) unbounded — the
-        # network analogue of the SSH ConnectTimeout (AR-2§1.4). A per-job wall-clock
-        # timeout (orchestrator AR-2§2.9) is the coarser backstop above this.
-        self._vault: hvac.Client = hvac.Client(
-            url=cfg.ca.addr, session=session, timeout=30
+        self._vault = openbao.Client(
+            addr=cfg.ca.addr,
+            token=None,
+            tls_cacert=cfg.ca.tls_cacert,
+            tls_server_name=cfg.ca.tls_server_name,
+            timeout_s=REQUEST_TIMEOUT_S,
         )
-        self._vault.auth.approle.login(
-            cfg.ca.role_id_path.read_text(),
-            cfg.ca.secret_id_path.read_text(),
+        self._vault.approle_login(
+            role_id_path=cfg.ca.role_id_path,
+            secret_id_path=cfg.ca.secret_id_path,
             mount_point=cfg.ca.auth_approle_path,
         )
 
@@ -91,42 +90,3 @@ class Client:
 
 class Error(Exception):
     pass
-
-
-class TLSAdapter(requests.adapters.HTTPAdapter):
-    def __init__(
-        self,
-        server_name: str | None,
-        ca_certs: Path | None,
-        *args: Any,
-        **kwargs: Any,
-    ) -> None:
-        msg = "At least one of server_name or ca_certs must be set"
-        assert ca_certs or server_name, msg
-
-        self.server_name = server_name
-        self.ca_certs = ca_certs
-        super().__init__(*args, **kwargs)
-
-    @override
-    def cert_verify(
-        self,
-        conn: Any,
-        url: Any,
-        verify: Any,
-        cert: Any,
-    ) -> None:
-        # The implementation from `requests.adapters.HTTPAdapter` overrides
-        # ca_certs on the connection returned by the poolmanager for some
-        # reason. It seems to only apply for a situation with a (client) cert.
-        #
-        # I don't quite understand how it even worked before.
-        pass
-
-    @override
-    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
-        if self.server_name:
-            kwargs["server_hostname"] = self.server_name
-        if self.ca_certs:
-            kwargs["ca_certs"] = str(self.ca_certs)
-        return super().init_poolmanager(*args, **kwargs)
