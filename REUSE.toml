@@ -81,6 +81,10 @@ path = [
   "library/python/monfree/test_data/mtr_ipv6_aslookup_count_5.json",
   "library/python/monfree/test_data/ripe_resource_lookup.json",
   "library/python/ofxstatement/.envrc",
+  "library/python/openbao/.envrc",
+  "library/python/openbao/.gitignore",
+  "library/python/openbao/mypy.ini",
+  "library/python/openbao/ruff.toml",
   "library/python/qemu-backup-hooks/.envrc",
   "library/python/qemu-backup-hooks/.gitignore",
   "library/python/qemu-backup-hooks/ruff.toml",
@@ -117,6 +121,7 @@ path = [
   "library/python/buildbot/vars-gate/bin/clan-destiny-vars-gate",
   "library/python/deploy-agent/bin/clan-destiny-deploy-agent",
   "library/python/lightsc/lightsc/py.typed",
+  "library/python/openbao/clan_destiny/openbao/py.typed",
   "library/python/qemu-backup-hooks/bin/clan-destiny-qemu-backup-hooks",
   "library/python/toolbelt/bin/clan-destiny",
 ]

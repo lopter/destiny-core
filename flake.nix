@@ -75,6 +75,7 @@
         ./library/python/lightsc/flake-module.nix
         ./library/python/monfree/flake-module.nix
         ./library/python/ofxstatement/flake-module.nix
+        ./library/python/openbao/flake-module.nix
         ./library/python/qemu-backup-hooks/flake-module.nix
         ./library/python/toolbelt/flake-module.nix
 
