@@ -59,6 +59,8 @@
           }
         )
 
+        ./archives/slides/2026-12-04_ocf_backups/flake-module.nix
+
         ./library/bash/flake-module.nix
 
         ./library/c/wl-sandbox-proxy/flake-module.nix

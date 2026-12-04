@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+$pdf_mode = 1;
+$out_dir = 'build';
+
+ensure_path('TEXINPUTS', '../../../library/tex//');

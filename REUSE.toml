@@ -19,6 +19,8 @@ path = [
   "archives/agents/AR-3_fsflip/skeleton/.envrc",
   "archives/agents/AR-3_fsflip/skeleton/go.mod",
   "archives/agents/AR-3_fsflip/skeleton/go.sum",
+  "archives/slides/2026-12-04_ocf_backups/.envrc",
+  "archives/slides/2026-12-04_ocf_backups/.gitignore",
   "flake.lock",
   "library/c/wl-sandbox-proxy/.envrc",
   "library/go/fsflip/.envrc",

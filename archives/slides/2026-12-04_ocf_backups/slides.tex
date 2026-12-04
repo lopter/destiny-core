@@ -1,0 +1,50 @@
+% SPDX-FileCopyrightText: 2026 Louis Opter <louis@opter.org>
+%
+% SPDX-License-Identifier: CC-BY-SA-4.0
+
+% set aspect ratio 16:9 (default is 4:3)
+\documentclass[aspectratio=169]{dc-slides}
+
+\usepackage[american]{babel}
+\usepackage{tikz}
+
+\usetikzlibrary{arrows.meta,positioning}
+
+\title[Backups in clan-destiny]{Backups in clan-destiny}
+\subtitle{\textit{TODO}}
+\date{OCF, 2026-12-04}
+\author{Louis Opter <louis@opter.org>}
+
+\tikzset{box/.style={draw,ultra thick,color=BeamerBlue,text=black,rectangle,rounded corners=1pt}}
+\tikzset{arrow/.style={-{Stealth},ultra thick,rounded corners}}
+
+\begin{document}
+
+\begin{frame}\titlepage\end{frame}
+
+\begin{frame}{Agenda}
+\tableofcontents
+\end{frame}
+
+\section{Overview}
+
+\begin{frame}{Overview}
+\begin{center}
+\begin{tikzpicture}
+\node[box] (source) {source};
+\node[box,right=4cm of source] (target) {target};
+\draw[arrow] (source) -- node[above] {TODO} (target);
+\end{tikzpicture}
+\end{center}
+\begin{itemize}
+\item TODO;
+\item \alert{TODO}.
+\end{itemize}
+\end{frame}
+
+\section{Q\&A}
+
+\begin{frame}{Questions?}
+\end{frame}
+
+\end{document}
