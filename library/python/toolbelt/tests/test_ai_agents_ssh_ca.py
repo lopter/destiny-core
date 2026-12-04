@@ -172,8 +172,14 @@ def clan_machines() -> list[str]:
 
 
 @pytest.fixture
+def clan_routers() -> list[str]:
+    """What `nix eval` gives for the routers that the machines enrol."""
+    return []
+
+
+@pytest.fixture
 def pass_store(
-    bao_dev: testing.BaoDev, clan_machines: list[str]
+    bao_dev: testing.BaoDev, clan_machines: list[str], clan_routers: list[str]
 ) -> dict[str, str]:
     """Stand in for `pass`, with the root token in it, and for `nix eval`.
     Every other command runs."""
@@ -202,7 +208,9 @@ def pass_store(
             return subprocess.CompletedProcess(
                 args=args,
                 returncode=0,
-                stdout=json.dumps(clan_machines),
+                stdout=json.dumps(
+                    {"machines": clan_machines, "routers": clan_routers}
+                ),
                 stderr="",
             )
         return run_for_real(args=args, **kwargs)
@@ -506,6 +514,7 @@ class SyncRoleCase(NamedTuple):
     exit_code: int
     output: str
     allowed_users: str
+    clan_routers: tuple[str, ...] = ()
 
 
 _INITIAL_ALLOWED_USERS = "root@host-a,root@host-b,root@host-c"
@@ -538,33 +547,64 @@ _SYNC_ROLE_CASES: dict[str, SyncRoleCase] = {
         output="not usable in a principal: Host_B",
         allowed_users=_INITIAL_ALLOWED_USERS,
     ),
+    "the-machines-and-the-routers-of-the-clan": SyncRoleCase(
+        options=(),
+        clan_machines=("host-e", "host-b"),
+        clan_routers=("router-c", "router-c", "router-a"),
+        exit_code=0,
+        output="",
+        allowed_users="root@host-b,root@host-e,root@router-a,root@router-c",
+    ),
+    "only-routers": SyncRoleCase(
+        options=(),
+        clan_machines=(),
+        clan_routers=("router-a",),
+        exit_code=0,
+        output="",
+        allowed_users="root@router-a",
+    ),
+    "a-router-with-the-name-of-a-machine": SyncRoleCase(
+        options=(),
+        clan_machines=("host-a", "host-b"),
+        clan_routers=("host-b",),
+        exit_code=1,
+        output="host-b is the name of a machine that accepts and of a router",
+        allowed_users=_INITIAL_ALLOWED_USERS,
+    ),
+    "a-router-with-a-bad-name": SyncRoleCase(
+        options=(),
+        clan_machines=("host-a",),
+        clan_routers=("Router_B",),
+        exit_code=1,
+        output="not usable in a principal: Router_B",
+        allowed_users=_INITIAL_ALLOWED_USERS,
+    ),
 }
 
 
 @pytest.mark.parametrize(
-    argnames="options, machines_of_the_clan, exit_code, output, allowed_users",
+    argnames="case",
     argvalues=tuple(_SYNC_ROLE_CASES.values()),
     ids=tuple(_SYNC_ROLE_CASES),
 )
 def test_sync_role(
     provisioned: Provisioned,
     clan_machines: list[str],
-    options: tuple[str, ...],
-    machines_of_the_clan: tuple[str, ...],
-    exit_code: int,
-    output: str,
-    allowed_users: str,
+    clan_routers: list[str],
+    case: SyncRoleCase,
 ) -> None:
-    clan_machines.extend(machines_of_the_clan)
+    clan_machines.extend(case.clan_machines)
+    clan_routers.extend(case.clan_routers)
 
-    result = _invoke("sync-role", *options)
+    result = _invoke("sync-role", *case.options)
 
-    assert result.exit_code == exit_code, result.output
-    assert output in result.output
+    assert result.exit_code == case.exit_code, result.output
+    # click wraps the message of an error.
+    assert case.output in " ".join(result.output.split())
     role = provisioned.root.read(path=ssh_cert_request.SignerRole.ROLE_PATH)[
         "data"
     ]
-    assert role["allowed_users"] == allowed_users
+    assert role["allowed_users"] == case.allowed_users
 
 
 @pytest.fixture

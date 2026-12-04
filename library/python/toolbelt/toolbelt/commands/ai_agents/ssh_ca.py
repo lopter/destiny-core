@@ -708,14 +708,24 @@ class PendingRequest(NamedTuple):
 
 
 def _clan_signer_role() -> ssh_cert_request.SignerRole:
-    """Build the role for the machines of the clan flake that accept."""
+    """Build the role for the machines and the routers of the clan flake that
+    accept."""
     attribute = ".#nixosConfigurations"
-    # An installer image has no such option.
-    accepting = (
-        "configs: builtins.filter (name: "
-        "configs.${name}.config.clan-destiny.ai-agents.ssh-ca.host.enable "
-        "or false) (builtins.attrNames configs)"
-    )
+    # An installer image has no such options. A machine names the router that
+    # it enrols; the router is not a configuration of the flake.
+    accepting = """
+        configs: let
+          names = builtins.attrNames configs;
+          cfg = name:
+            configs.${name}.config.clan-destiny.ai-agents.ssh-ca or { };
+        in {
+          machines =
+            builtins.filter (name: (cfg name).host.enable or false) names;
+          routers = builtins.concatMap (name:
+            if (cfg name).unifi-router.enable or false
+            then [ (cfg name).unifi-router.name ] else [ ]) names;
+        }
+    """
     result = subprocess.run(
         args=["nix", "eval", "--json", attribute, "--apply", accepting],
         capture_output=True,
@@ -727,9 +737,21 @@ def _clan_signer_role() -> ssh_cert_request.SignerRole:
             f"{attribute}`; give them with --machine instead:\n"
             f"{result.stderr.strip()}"
         )
+    names = json.loads(result.stdout)
+    machines: list[str] = names["machines"]
+    routers: list[str] = names["routers"]
+    # One principal is one host: a certificate for the machine would also be
+    # a certificate for the router.
+    if both := sorted(set(machines) & set(routers)):
+        raise click.ClickException(
+            f"Cannot build the signer role: {', '.join(both)} is the name "
+            f"of a machine that accepts and of a router. Give the router "
+            f"another name in "
+            f"clan-destiny.ai-agents.ssh-ca.unifi-router.name."
+        )
     try:
         return ssh_cert_request.SignerRole.from_machines(
-            machines=json.loads(result.stdout)
+            machines=[*machines, *routers]
         )
     except ssh_cert_request.Refused as ex:
         raise click.ClickException(
