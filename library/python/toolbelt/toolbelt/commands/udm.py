@@ -58,6 +58,10 @@ DEFAULT_SYSCTLS: dict[str, str] = {
 # firmware upgrades wipe /etc and are repaired by the next reconcile.
 DROPIN_PATH = "/etc/sysctl.d/99-clan-destiny.conf"
 
+# Relative to the home directory of the SSH user. A firmware upgrade wipes it,
+# as it wipes /etc, and the next reconcile writes it again.
+AUTHORIZED_KEYS_PATH = ".ssh/authorized_keys"
+
 # Host-key checking is disabled on purpose: the gateway host key lives in wiped
 # storage and rotates across firmware upgrades. host->gateway is a wired LAN.
 _SSH_OPTS: tuple[str, ...] = (
@@ -92,11 +96,22 @@ def udm() -> None:
     default=None,
     help="Read the SSH password here; prompt interactively if unset.",
 )
+@click.option(
+    "--authorized-keys-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help=(
+        "Make the authorized keys of the SSH user on the UDM equal to this "
+        "file: a key that is not in it is removed. Without this option the "
+        "file on the UDM is left as it is."
+    ),
+)
 def reconcile(
     host: str,
     user: str,
     routing_policy_file: Path | None,
     password_file: Path | None,
+    authorized_keys_file: Path | None,
 ) -> None:
     dest = f"{user}@{host}"
     # Parse the policy before touching the network so a bad file fails fast.
@@ -115,6 +130,9 @@ def reconcile(
             ["ssh", *ssh, dest, "sysctl", "-w", *settings], check=True,
         )
         _reconcile_routing_policy(ssh, dest, rules)
+        if authorized_keys_file is not None:
+            wanted = authorized_keys_file.read_text()
+            _reconcile_authorized_keys(ssh, dest, wanted)
     logging.info("Reconciled UDM %s", host)
 
 
@@ -166,6 +184,35 @@ def _rule_bodies(
         if sep and pref.strip().isdigit():
             bodies[int(pref.strip())] = " ".join(body.split())
     return bodies
+
+
+def _reconcile_authorized_keys(
+    ssh: tuple[str, ...],
+    dest: str,
+    wanted: str,
+) -> None:
+    """Make the authorized keys of the SSH user equal to `wanted`. A
+    steady-state run writes nothing. A file that does not exist counts as
+    empty, so no keys wanted and no file is a steady state too."""
+    installed = subprocess.run(
+        ["ssh", *ssh, dest, "cat", AUTHORIZED_KEYS_PATH],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ).stdout
+    if installed == wanted:
+        return
+    # sshd reads the file at each login: the rename gives it the old keys or
+    # the new ones, never a part of them.
+    staged = f"{AUTHORIZED_KEYS_PATH}.new"
+    write = (
+        f"umask 077 && mkdir -p .ssh && cat > {staged} "
+        f"&& mv {staged} {AUTHORIZED_KEYS_PATH}"
+    )
+    argv = ["ssh", *ssh, dest, write]
+    subprocess.run(argv, check=True, input=wanted, text=True)
+    logging.info("Replaced %s on %s", AUTHORIZED_KEYS_PATH, dest)
 
 
 @contextlib.contextmanager
