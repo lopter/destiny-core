@@ -6,45 +6,333 @@
 \documentclass[aspectratio=169]{dc-slides}
 
 \usepackage[american]{babel}
+\usepackage{fontawesome5}
 \usepackage{tikz}
 
-\usetikzlibrary{arrows.meta,positioning}
+\usetikzlibrary{arrows.meta,calc,positioning,shapes.multipart}
 
-\title[Backups in clan-destiny]{Backups in clan-destiny}
-\subtitle{\textit{TODO}}
+\title[clan-destiny-backups]{clan-destiny-backups}
+\subtitle{\textit{Backups at no man's lab}}
 \date{OCF, 2026-12-04}
 \author{Louis Opter <louis@opter.org>}
 
 \tikzset{box/.style={draw,ultra thick,color=BeamerBlue,text=black,rectangle,rounded corners=1pt}}
 \tikzset{arrow/.style={-{Stealth},ultra thick,rounded corners}}
+\tikzset{repo/.style={box,align=center,inner sep=4pt}}
+\tikzset{class/.style={box,font=\ttfamily\small,inner sep=4pt}}
+\tikzset{fields/.style={class,anchor=north,inner ysep=2pt,align=center,rectangle split,rectangle split parts=2,rectangle split part align={center,left},every second node part/.style={font=\ttfamily\scriptsize,align=left}}}
+\tikzset{inherits/.style={-{Triangle[open,length=2.5mm,width=3mm]},thick}}
+\tikzset{refers/.style={-{Stealth[length=1.5mm]},thick,color=BeamerBlue,rounded corners}}
+\tikzset{description/.style={text=black,font=\normalfont\scriptsize\itshape}}
+
+% Distance between two lines of fields, to point at one of them.
+\newlength{\fieldskip}
+\AtBeginDocument{{\ttfamily\scriptsize\global\fieldskip=\baselineskip}}
+
+\colorlet{PrivateKey}{BeamerRed}
+\colorlet{PublicKey}{BeamerBlue}
+\newcommand{\privatekey}{{\color{PrivateKey}\faKey}}
+\newcommand{\publickey}{{\color{PublicKey}\faKey}}
+\newcommand{\certificate}{{\color{PublicKey}\faCertificate}}
+
+\tikzset{host/.style={draw=gray,dashed,thick,rounded corners=2pt}}
+\tikzset{host label/.style={anchor=north west,font=\normalfont\scriptsize,text=gray}}
+\tikzset{process/.style={class,minimum width=1.6cm}}
+\tikzset{flow/.style={-{Stealth},thick,rounded corners}}
+\tikzset{check/.style={flow,dashed}}
+\tikzset{note/.style={font=\normalfont\scriptsize,text=black}}
+
+% Overlays inside a tikzpicture: `appear=<n>` shows an element from overlay n,
+% `step=<n>` also dims it after overlay n. Hidden elements keep their space.
+\tikzset{
+  invisible/.style={opacity=0},
+  past/.style={opacity=0.25},
+  alt/.code args={<#1>#2#3}{\alt<#1>{\pgfkeysalso{#2}}{\pgfkeysalso{#3}}},
+  appear/.style={alt=<#1->{}{invisible}},
+  step/.style={alt=<#1->{alt=<#1>{}{past}}{invisible}},
+}
+
+% The SSH transport, shared by the frames with and without a CA. The elements
+% that follow the steps of the frame without a CA use `ssh step` and
+% `ssh appear`: `ssh steps` shows them step by step, `ssh dimmed` shows them
+% dimmed from the start.
+\tikzset{ssh steps/.style={ssh step/.style={step=##1},ssh appear/.style={appear=##1}}}
+\tikzset{ssh dimmed/.style={ssh step/.style={past},ssh appear/.style={}}}
+\newif\ifsshca
+\newcommand{\sshdiagram}{%
+  \useasboundingbox (-7.1,-3.4) rectangle (7,3.2);
+  \draw[host] (-7,-2.2) rectangle (-4.3,1.6) coordinate (client ne);
+  \node[host label] at (-7,1.6) {client};
+  \draw[host] (-1.9,-2.2) coordinate (server sw) rectangle (6.9,1.6);
+  \node[host label] at (-1.9,1.6) {server};
+  %
+  % The certificate only exists in the frame with a CA, from its second step.
+  \node[process] (ssh) at (-5.65,0.6) {ssh \privatekey%
+    \ifsshca\alt<2->{\certificate}{\phantom{\certificate}}\fi};
+  \node[process] (client) at (-5.65,-1.3) {rsync / zfs};
+  \draw[thick] (client) -- (ssh);
+  % Labels of the connection go in the middle of the space between the hosts.
+  \coordinate (between) at ($(client ne)!0.5!(server sw)$);
+  %
+  \node[process] (sshd) at (0,0.6) {sshd};
+  \node[process,ssh appear=3,minimum width=2.3cm] (agent) at (4.6,0.6) {%
+    \ifsshca sshd-agent\else\alt<5>{rsync / zfs}{sshd-agent}\fi};
+  \ifsshca
+    \node[fields] (trust) at (0,-0.4) {TrustedUserCAKeys
+      \nodepart{second}
+      \publickey{} backups CA};
+    \node[fields] (config) at (4.6,-0.4) {Configuration
+      \nodepart{second}
+      - fqdn: str \\
+      - jobs\_by\_name \\
+      - ssh.ca.public\_key: \publickey};
+  \else
+    \node[fields] (trust) at (0,-0.4) {authorized\_keys
+      \nodepart{second}
+      \publickey{} command="sshd-agent"};
+    \node[fields] (config) at (4.6,-0.4) {Configuration
+      \nodepart{second}
+      - fqdn: str \\
+      - jobs\_by\_name \\
+      - ssh.known\_hosts: \publickey{} $\rightarrow$ fqdn};
+  \fi
+  %
+  \draw[flow,ssh step=2] (ssh) -- (sshd);
+  \node[note,above,ssh step=2,align=center,font=\ttfamily\scriptsize] at (between |- ssh) {\{jobName,\\action\}};
+  \node[note,below,ssh step=5] at (between |- ssh) {stdin / stdout};
+  \draw[check,ssh step=2] (sshd) -- (trust);
+  \draw[flow,ssh step=3] (sshd) -- node[note,above] {\ifsshca force-command\else command=\fi} (agent);
+  \draw[flow,ssh step=4] (agent) -- (config);
+}
 
 \begin{document}
 
 \begin{frame}\titlepage\end{frame}
 
-\begin{frame}{Agenda}
-\tableofcontents
+\section{Context}
+
+\begin{frame}{Context}
+%\begin{center}
+%\em{Backups are a pre-requisite to any stateful service.}
+%\end{center}
+My environment:
+\vspace{1em}
+\begin{itemize}
+\item Multi-sites, multi-users;
+\item Good and terrible WAN links;
+\item Heterogeneous hardware;
+\item Uses \href{https://clan.lol/}{Clan};
+\item Single operator;
+\item Mostly for disaster recovery;
+\item GPLv3 or contact me.
+\end{itemize}
 \end{frame}
 
-\section{Overview}
+\section{Requirements}
 
-\begin{frame}{Overview}
+\begin{frame}{Requirements}
+\begin{itemize}
+\item “Service” or “user / home” oriented (not whole machines);
+\item Retention policies;
+\item Decentralized, “stateless” / “static”;
+\item “High-fidelity”: ACLs, attributes, hard links, sparse files;
+\item Correctness: starvation / stall, mount-checks;
+\item Easy to bootstrap, no circular dependencies;
+\item Rogue machines.
+\end{itemize}
+\vspace{1em}
+Non-goal: self-service.
+\end{frame}
+
+\section{Implementation}
+
+\subsection{Building blocks}
+
+\begin{frame}{Building blocks}
+Off the shelf:
+\vspace{1em}
+\begin{itemize}
+\item \href{https://restic.net/}{Restic} + Backblaze;
+\item OpenZFS;
+\item rsync;
+\item OpenSSH;
+\item \href{https://clan.lol/docs/unstable/guides/vars/intro-to-vars}{Clan Vars};
+\item Python / \href{https://pydantic.dev/docs/validation/latest/get-started/}{pydantic} / \href{https://click.palletsprojects.com/en/stable/}{click}.
+\end{itemize}
+\end{frame}
+
+\subsection{clan-destiny}
+
+\begin{frame}{My Clan}
+I have three different flakes:
 \begin{center}
 \begin{tikzpicture}
-\node[box] (source) {source};
-\node[box,right=4cm of source] (target) {target};
-\draw[arrow] (source) -- node[above] {TODO} (target);
+\node[repo] (core) at (0,0) {\texttt{destiny-core} \\ \footnotesize\emph{«~Reusable libraries~»}};
+\node[repo] (config) at (-1.8,-1.9) {\texttt{destiny-config} \\ \footnotesize\emph{«~Private~»}};
+\node[repo] (clan) at (0,-3.8) {\texttt{clan-destiny} \\ \footnotesize\emph{«~Orchestration~»}};
+% Each arrow is vertical at the x where the two boxes overlap.
+\draw[arrow] (-1,0 |- config.north) -- (-1,0 |- core.south);
+\draw[arrow] (-1,0 |- clan.north) -- (-1,0 |- config.south);
+\draw[arrow] (0.8,0 |- clan.north) -- (0.8,0 |- core.south);
+% Make the bounding box symmetric around x = 0: \begin{center} then puts
+% destiny-core and clan-destiny in the middle of the frame.
+\path let \p1 = (config.west) in (-\x1,0);
 \end{tikzpicture}
 \end{center}
+\end{frame}
+
+\subsection{Concepts}
+
+\begin{frame}{Global Configuration}
+\begin{center}
+\begin{tikzpicture}
+\node[fields] (config) at (0,0) {Config
+  \nodepart{second}
+  - fqdn: str \\
+  - jobs\_by\_name: dict[str, BackupJob] \\
+  ...};
+% config.two is on the baseline of the last field, jobs_by_name is one field
+% above it. 0.5ex up from a baseline is the middle of the field.
+\coordinate (jobs) at (config.east |- {$(config.two)+(0,0.5ex+\fieldskip)$});
+\node[fields,anchor=north west] (job) at ($(config.south east)+(1cm,-3mm)$) {BackupJob
+  \nodepart{second}
+  - type: enum \{restic-b2, rsync, zfs\} \\
+  - direction: enum \{push, pull\} \\
+  - local\_\{host,path\}: str \\
+  - remote\_\{host,path,endpoint\}: str | None \\
+  - one\_file\_system: bool \\
+  - password\_path: Path | None \\
+  - retention: str | None \\
+  - zfs\_raw\_send: bool \\
+  - zfs\_retention: ZfsRetention | None \\
+  - \{pre,post\}\_\{dump,restore\}\_command: Path | None};
+% pos=0.25 is the middle of the horizontal part of the -| path.
+\draw[refers] (jobs) -| node[description,above,pos=0.25] {«~Every job of the clan~»} (job.north);
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+\begin{frame}{Class Hierarchy}
+\begin{center}
+\begin{tikzpicture}
+\node[fields] (backup) at (0,0) {BackupJob \\[-2pt] \normalfont\scriptsize\emph{«~Template Method pattern~»}
+  \nodepart{second}
+  - name: str \\
+  - local\_\{host,path\}: str \\
+  - type: enum \{restic-b2, rsync, zfs\}};
+\node[fields] (ssh) at ($(backup.south)+(-3.5,-7mm)$) {SshBackupJob \\[-2pt] \normalfont\scriptsize\emph{«~SSH transport~»}
+  \nodepart{second}
+  - remote\_\{host,endpoint\}: str \\
+  - direction: enum \{push, pull\} \\
+  - private\_key: Path};
+\node[fields] (restic) at ($(backup.south)+(3.5,-7mm)$) {ResticB2Job
+  \nodepart{second}
+  - repository: str \\
+  - password\_path: Path \\
+  - one\_file\_system: bool \\
+  - b2\_\{key\_id,application\_id\}: str};
+\node[class,anchor=north] (rsync) at ($(ssh.south)+(-2,-7mm)$) {RsyncBackupJob};
+\node[class,anchor=north,align=center] (zfs) at ($(ssh.south)+(2,-7mm)$) {ZfsBackupJob \\[-2pt] \normalfont\scriptsize\emph{«~ZFS send/recv~»}};
+% Go up from the child to half-way, then across to the parent.
+\foreach \child/\parent in {ssh/backup,restic/backup,rsync/ssh,zfs/ssh}
+  \draw[inherits] (\child.north) |- ($(\child.north)!0.5!(\parent.south)$) -| (\parent.south);
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+\subsection{SSH transport}
+
+\begin{frame}{SSH Transport}
+\sshcafalse
+\begin{center}
+\begin{tikzpicture}[ssh steps]
+\sshdiagram
+\node[note,anchor=north,text width=13cm,align=center] at (0,-2.5) {%
+  \only<1>{\texttt{authorized\_keys} and \texttt{ssh.known\_hosts} come from the host keys in Clan Vars.}%
+  \only<2>{ssh authenticates with the host key, the command carries the backup request.}%
+  \only<3>{The key is in \texttt{authorized\_keys}: sshd runs its command, \texttt{sshd-agent}.}%
+  \only<4>{\texttt{sshd-agent}: public key $\rightarrow$ fqdn with \texttt{ssh.known\_hosts}, request $\rightarrow$ job,
+    then \texttt{job.local\_host} = caller and \texttt{job.remote\_host} = fqdn.}%
+  \only<5>{\texttt{sshd-agent} executes rsync or zfs, which keeps the stdin/stdout of the SSH session.}%
+};
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+\begin{frame}{SSH Transport without Clan}
+\sshcatrue
+\begin{center}
+\begin{tikzpicture}[ssh dimmed]
+\sshdiagram
+\node[class] (ca) at (-1,2.7) {OpenBao SSH CA \privatekey};
+\draw[flow,step=2] ($(ssh.north)+(-0.3,0)$) |- node[note,above,pos=0.75] {AppRole, \publickey} ($(ca.west)+(0,0.1)$);
+\draw[flow,step=2] ($(ca.west)+(0,-0.1)$) -| ($(ssh.north)+(0.3,0)$);
+\draw[check,step=3] (sshd) -- (trust);
+\draw[flow,step=3] (sshd) -- node[note,above] {force-command} (agent);
+\draw[flow,step=4] (agent) -- (config);
+\node[note,anchor=north,text width=13cm,align=center] at (0,-2.5) {%
+  \only<1>{Without Clan: a CA in OpenBao, and each host has its own AppRole credentials.}%
+  \only<2>{OpenBao signs the host key: a certificate valid 1h, with a \texttt{force-command} and the fqdn of the client.}%
+  \only<3>{sshd verifies the certificate with \texttt{TrustedUserCAKeys}, and runs its \texttt{force-command}: \texttt{sshd-agent}.}%
+  \only<4>{\texttt{sshd-agent} verifies the CA with \texttt{ssh.ca.public\_key}, reads the fqdn from the certificate,
+    then validates the job.}%
+};
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+\begin{frame}{\texttt{sshd-agent}}
+The SSH key (\& certificate) does authentication, \texttt{sshd-agent} does authorization:
+\vspace{1em}
+\begin{description}
+\item [rsync] argv validation à la \texttt{rrsync};
+\item [zfs] little req/rep protocol implemented with \texttt{pydantic} over SSH.
+\end{description}
+\end{frame}
+
+\subsection{Retention}
+
+\begin{frame}{Retention}
+Depends on the type of job:
+\begin{description}
+\item [restic] builtin mechanism;
+\item [rsync] ZFS snapshots;
+\item [zfs] Grand-Father-Son strategy with an adversarial client in mind.
+\end{description}
+\end{frame}
+
+\subsection{ZFS datasets Management}
+
+\begin{frame}{ZFS datasets Management}
+\texttt{disko} falls short there, so I made \texttt{fsflip}\ldots
+\end{frame}
+
+\section{Future \& See Also}
+
+\begin{frame}{Future \& See Also}
+See also:
+\vspace{1em}
 \begin{itemize}
-\item TODO;
-\item \alert{TODO}.
+\item Clan's backup service;
+\item \href{https://github.com/jimsalterjrs/sanoid}{Sanoid}.
+\end{itemize}
+\vspace{2em}
+Future:
+\vspace{1em}
+\begin{itemize}
+\item stateful API / UI;
+\item self-service: restore, snapshot exploration.
 \end{itemize}
 \end{frame}
 
 \section{Q\&A}
 
-\begin{frame}{Questions?}
+\begin{frame}{Q\&A}
+\begin{center}
+\large{Questions?}
+\vspace{1em}
+\url{https://github.com/lopter/clan-destiny}
+\end{center}
 \end{frame}
 
 \end{document}

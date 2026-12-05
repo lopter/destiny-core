@@ -21,6 +21,7 @@
           xkeyval
           # slides.tex
           babel-english
+          fontawesome5
           pgf
 
           latexmk
